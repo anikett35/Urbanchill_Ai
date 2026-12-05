@@ -3,6 +3,17 @@
 import { useState, useCallback, useRef } from 'react';
 import { NOMINATIM_BASE, CityResult, AdministrativeLevel } from '@/lib/globeConfig';
 
+interface NominatimItem {
+  lat: string;
+  lon: string;
+  name?: string;
+  type?: string;
+  addresstype?: string;
+  display_name: string;
+  address?: Record<string, string>;
+  boundingbox?: string[];
+}
+
 export function useCityGeocode() {
   const [results, setResults] = useState<CityResult[]>([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -31,7 +42,7 @@ export function useCityGeocode() {
         signal: abortRef.current.signal,
         headers: { 'Accept-Language': 'en-US,en;q=0.9' },
       });
-      const data: any[] = await res.json();
+      const data: NominatimItem[] = await res.json();
 
       const mapped: CityResult[] = data
         .filter((r) => r.lat && r.lon)
@@ -79,8 +90,8 @@ export function useCityGeocode() {
         });
 
       setResults(mapped);
-    } catch (err: any) {
-      if (err.name !== 'AbortError') console.warn('[useCityGeocode] search error:', err);
+    } catch (err: unknown) {
+      if (!(err instanceof Error && err.name === 'AbortError')) console.warn('[useCityGeocode] search error:', err);
     } finally {
       setIsLoading(false);
     }

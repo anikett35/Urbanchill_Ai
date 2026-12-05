@@ -445,8 +445,21 @@ async def attribute_no2_sources(req: AttributionRequest):
         humidity=climate.get("humidity", 50)
     )
 
+    # Use the selected cell's own NO2, from the same grid the map and hotspots show.
+    grid = generate_no2_spatial_grid(
+        center_lat=c_lat, center_lon=c_lon, city_name=city_name,
+        base_no2=base_no2,
+        base_road_density=morph["road_density"],
+        base_building_density=morph["building_density"],
+        base_green_cover=morph["green_cover"],
+        grid_size=5, date_str=today
+    )
+    cell = next((c for c in grid if c["cell_id"] == req.cell_id), None)
+    if cell is None:
+        raise HTTPException(status_code=404, detail=f"Unknown grid cell '{req.cell_id}' for '{city_name}'.")
+
     attribution = compute_source_attribution(
-        no2_value=base_no2,
+        no2_value=cell["no2_value"],
         traffic_proxy=proxies["traffic_proxy"],
         industrial_proxy=proxies["industrial_proxy"],
         wind_dispersion=proxies["wind_dispersion"],

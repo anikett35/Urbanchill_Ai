@@ -1,348 +1,138 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import { motion } from 'framer-motion';
-import {
-  GitCompare,
-  ArrowRight,
-  ChevronRight,
-  ArrowLeft,
-  Thermometer,
-  Activity,
-  ShieldCheck,
-  Leaf,
-  Building,
-  Users,
-  CheckCircle,
-  TrendingUp,
-  AlertTriangle,
-  Flame,
-  Scale,
-  Sparkles,
-} from 'lucide-react';
-
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ArrowLeftRight } from 'lucide-react';
 import { compareTwoCities, type ComparisonResult } from '@/lib/apiClient';
-import type { HeatRisk } from '@/lib/globeConfig';
+import { ErrorNote, Loading, Page, Panel, RiskTag } from '@/components/ui/kit';
 
 interface CityComparisonViewProps {
   currentCityName: string;
-  onReturnToMap: () => void;
 }
 
 const COMPARISON_CITIES = ['Pune', 'Mumbai', 'Hyderabad', 'Delhi', 'Bangalore', 'Phoenix', 'Dubai', 'Singapore'];
 
-const RISK_BADGES: Record<HeatRisk, { color: string; bg: string; icon: React.ReactNode }> = {
-  Low: { color: '#2a85ff', bg: 'bg-primary/10 border-primary/20 text-primary', icon: <CheckCircle className="w-3.5 h-3.5 text-primary" /> },
-  Moderate: { color: '#2a85ff', bg: 'bg-primary/10 border-primary/20 text-primary', icon: <TrendingUp className="w-3.5 h-3.5 text-primary" /> },
-  High: { color: '#2a85ff', bg: 'bg-primary/10 border-primary/20 text-primary', icon: <AlertTriangle className="w-3.5 h-3.5 text-primary" /> },
-  Critical: { color: '#2a85ff', bg: 'bg-primary/10 border-primary/20 text-primary', icon: <Flame className="w-3.5 h-3.5 text-primary" /> },
-};
+type City = ComparisonResult['city_a'];
 
-export default function CityComparisonView({
-  currentCityName,
-  onReturnToMap,
-}: CityComparisonViewProps) {
+/** `better` says which direction is the favourable one; undefined means neither is. */
+const ROWS: { label: string; get: (c: City) => number | undefined; unit: string; digits: number; better?: 'lower' | 'higher' }[] = [
+  { label: 'Ground temperature', get: (c) => c.avg_lst, unit: '°C', digits: 1, better: 'lower' },
+  { label: 'Air temperature', get: (c) => c.ambient_temp, unit: '°C', digits: 1, better: 'lower' },
+  { label: 'Heat hazard (0 to 1)', get: (c) => c.heat_hazard_index, unit: '', digits: 2, better: 'lower' },
+  { label: 'Population exposure (0 to 1)', get: (c) => c.vulnerability_index, unit: '', digits: 2, better: 'lower' },
+  { label: 'Greenery index', get: (c) => c.ndvi, unit: '', digits: 2, better: 'higher' },
+  { label: 'Green cover', get: (c) => c.green_cover_percent, unit: '%', digits: 0, better: 'higher' },
+  { label: 'Built-up area', get: (c) => c.building_density_percent, unit: '%', digits: 0, better: 'lower' },
+  { label: 'Estimated people per km²', get: (c) => c.population_density, unit: '', digits: 0 },
+];
+
+export default function CityComparisonView({ currentCityName }: CityComparisonViewProps) {
+  const options = COMPARISON_CITIES.includes(currentCityName) ? COMPARISON_CITIES : [currentCityName, ...COMPARISON_CITIES];
   const [cityA, setCityA] = useState(currentCityName);
-  const [cityB, setCityB] = useState(currentCityName.toLowerCase() === 'pune' ? 'Hyderabad' : 'Pune');
+  const [cityB, setCityB] = useState(currentCityName.toLowerCase() === 'pune' ? 'Mumbai' : 'Pune');
   const [comparison, setComparison] = useState<ComparisonResult | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const latestRequest = useRef(0);
 
-  useEffect(() => {
-    setIsLoading(true);
+  const load = useCallback(() => {
+    const id = ++latestRequest.current;
+    setError(null);
+    setComparison(null);
     compareTwoCities(cityA, cityB)
-      .then((res) => setComparison(res))
-      .catch((err) => console.error('Comparison error:', err))
-      .finally(() => setIsLoading(false));
+      .then((res) => id === latestRequest.current && setComparison(res))
+      .catch((err) => {
+        console.error('Comparison error:', err);
+        if (id === latestRequest.current) setError(`Could not compare ${cityA} and ${cityB}.`);
+      });
   }, [cityA, cityB]);
 
-  const handleSwap = () => {
-    const temp = cityA;
-    setCityA(cityB);
-    setCityB(temp);
-  };
+  useEffect(load, [load]);
+
+  const format = (value: number | undefined, digits: number, unit: string) =>
+    value === undefined ? 'n/a' : `${value.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits })}${unit}`;
+
+  const picker = (label: string, value: string, onChange: (v: string) => void) => (
+    <label className="min-w-0 flex-1">
+      <span className="mb-1 block text-xs">{label}</span>
+      <select value={value} onChange={(e) => onChange(e.target.value)} className="field">
+        {options.map((c) => (
+          <option key={c} value={c}>{c}</option>
+        ))}
+      </select>
+    </label>
+  );
 
   return (
-    <div className="flex-1 overflow-y-auto bg-gray-50 dark:bg-gray-900 text-gray-900 dark:text-gray-100 p-4 sm:p-6 lg:p-8">
-      <div className="max-w-7xl mx-auto space-y-6">
-        {/* ── Breadcrumb & Page Header ────────────────────────────────────── */}
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-4 border-b border-gray-200 dark:border-gray-800">
-          <div>
-            <div className="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400 mb-1">
-              <span>Digital Twin</span>
-              <ChevronRight className="w-3.5 h-3.5" />
-              <span className="font-semibold text-gray-700 dark:text-gray-300">{currentCityName}</span>
-              <ChevronRight className="w-3.5 h-3.5" />
-              <span className="text-primary font-bold">Multi-City Comparison</span>
-            </div>
-            <h1 className="text-2xl font-bold tracking-tight text-gray-900 dark:text-gray-100 flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
-                <GitCompare className="w-4 h-4" />
-              </div>
-              City Heat & Greenery Comparison
-            </h1>
-            <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-              Compare ground temperatures, tree coverage, and heat risk levels between two cities
-            </p>
-          </div>
-
-          <div className="flex items-center gap-2.5 shrink-0">
-            <button
-              onClick={handleSwap}
-              className="button button-default rounded-xl px-3.5 py-2 text-xs flex items-center gap-1.5 cursor-pointer"
-              title="Swap City A and City B"
-            >
-              <Scale className="w-3.5 h-3.5" />
-              Swap Cities
-            </button>
-
-            <button
-              onClick={onReturnToMap}
-              className="button button-default rounded-xl px-3.5 py-2 text-xs flex items-center gap-1.5 cursor-pointer"
-              title="Return to 3D Digital Twin Map"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              Back to 3D Map
-            </button>
-          </div>
-        </div>
-
-        {/* ── City Selectors Row ─────────────────────────────────────────── */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {/* City A Selector */}
-          <div className="card card-border card-shadow p-4 space-y-2">
-            <span className="text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider block">
-              Selected City
-            </span>
-            <div className="flex flex-wrap gap-1.5">
-              {COMPARISON_CITIES.map((c) => (
-                <button
-                  key={c}
-                  onClick={() => setCityA(c)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-medium transition-all cursor-pointer ${
-                    cityA === c
-                      ? 'bg-primary text-white shadow-xs font-bold'
-                      : 'bg-gray-100 dark:bg-gray-750 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700 border border-gray-200 dark:border-gray-700'
-                  }`}
-                >
-                  {c}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* City B Selector */}
-          <div className="card card-border card-shadow p-4 space-y-2">
-            <span className="text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider block">
-              Compare With
-            </span>
-            <div className="flex flex-wrap gap-1.5">
-              {COMPARISON_CITIES.map((c) => (
-                <button
-                  key={c}
-                  onClick={() => setCityB(c)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-medium transition-all cursor-pointer ${
-                    cityB === c
-                      ? 'bg-primary text-white shadow-xs font-bold'
-                      : 'bg-gray-100 dark:bg-gray-750 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700 border border-gray-200 dark:border-gray-700'
-                  }`}
-                >
-                  {c}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        {/* ── Comparison Metrics Content ─────────────────────────────────── */}
-        {isLoading || !comparison ? (
-          <div className="card card-border card-shadow p-12 text-center text-xs text-gray-500 dark:text-gray-400 animate-pulse">
-            Querying climate telemetry and urban morphology for {cityA} and {cityB}…
-          </div>
-        ) : (
-          <div className="space-y-6">
-            {/* Overview Comparison Cards */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {/* City A Card */}
-              <div className="card card-border card-shadow p-5 space-y-3 bg-white dark:bg-gray-800">
-                <div className="flex items-center justify-between pb-2 border-b border-gray-200 dark:border-gray-700">
-                  <h3 className="text-lg font-bold text-gray-900 dark:text-gray-100 flex items-center gap-2">
-                    <span>{comparison.city_a.name}</span>
-                    {(comparison.city_a as any).coordinates && (
-                      <span className="text-xs font-mono text-gray-400 font-normal">
-                        ({(comparison.city_a as any).coordinates.lat.toFixed(1)}°, {(comparison.city_a as any).coordinates.lon.toFixed(1)}°)
-                      </span>
-                    )}
-                  </h3>
-                  <span className={`tag ${RISK_BADGES[comparison.city_a.heat_risk]?.bg}`}>
-                    {RISK_BADGES[comparison.city_a.heat_risk]?.icon}
-                    <span className="ml-1">{comparison.city_a.heat_risk} Risk</span>
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-3 gap-2.5 text-center text-xs">
-                  <div className="p-2.5 rounded-xl bg-gray-50 dark:bg-gray-750 border border-gray-200 dark:border-gray-700">
-                    <span className="text-[10px] text-gray-500 dark:text-gray-400 block font-semibold">Ground Heat</span>
-                    <span className="text-base font-bold font-mono text-gray-900 dark:text-gray-100">{comparison.city_a.avg_lst}°C</span>
-                  </div>
-                  <div className="p-2.5 rounded-xl bg-gray-50 dark:bg-gray-750 border border-gray-200 dark:border-gray-700">
-                    <span className="text-[10px] text-gray-500 dark:text-gray-400 block font-semibold">Greenery Index</span>
-                    <span className="text-base font-bold font-mono text-primary">{comparison.city_a.ndvi.toFixed(2)}</span>
-                  </div>
-                  <div className="p-2.5 rounded-xl bg-gray-50 dark:bg-gray-750 border border-gray-200 dark:border-gray-700">
-                    <span className="text-[10px] text-gray-500 dark:text-gray-400 block font-semibold">Tree Cover</span>
-                    <span className="text-base font-bold font-mono text-primary">{comparison.city_a.green_cover_percent}%</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* City B Card */}
-              <div className="card card-border card-shadow p-5 space-y-3 bg-white dark:bg-gray-800">
-                <div className="flex items-center justify-between pb-2 border-b border-gray-200 dark:border-gray-700">
-                  <h3 className="text-lg font-bold text-gray-900 dark:text-gray-100 flex items-center gap-2">
-                    <span>{comparison.city_b.name}</span>
-                    {(comparison.city_b as any).coordinates && (
-                      <span className="text-xs font-mono text-gray-400 font-normal">
-                        ({(comparison.city_b as any).coordinates.lat.toFixed(1)}°, {(comparison.city_b as any).coordinates.lon.toFixed(1)}°)
-                      </span>
-                    )}
-                  </h3>
-                  <span className={`tag ${RISK_BADGES[comparison.city_b.heat_risk]?.bg}`}>
-                    {RISK_BADGES[comparison.city_b.heat_risk]?.icon}
-                    <span className="ml-1">{comparison.city_b.heat_risk} Risk</span>
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-3 gap-2.5 text-center text-xs">
-                  <div className="p-2.5 rounded-xl bg-gray-50 dark:bg-gray-750 border border-gray-200 dark:border-gray-700">
-                    <span className="text-[10px] text-gray-500 dark:text-gray-400 block font-semibold">Ground Heat</span>
-                    <span className="text-base font-bold font-mono text-gray-900 dark:text-gray-100">{comparison.city_b.avg_lst}°C</span>
-                  </div>
-                  <div className="p-2.5 rounded-xl bg-gray-50 dark:bg-gray-750 border border-gray-200 dark:border-gray-700">
-                    <span className="text-[10px] text-gray-500 dark:text-gray-400 block font-semibold">Greenery Index</span>
-                    <span className="text-base font-bold font-mono text-primary">{comparison.city_b.ndvi.toFixed(2)}</span>
-                  </div>
-                  <div className="p-2.5 rounded-xl bg-gray-50 dark:bg-gray-750 border border-gray-200 dark:border-gray-700">
-                    <span className="text-[10px] text-gray-500 dark:text-gray-400 block font-semibold">Tree Cover</span>
-                    <span className="text-base font-bold font-mono text-primary">{comparison.city_b.green_cover_percent}%</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Detailed Side-by-Side Indicator Table */}
-            <div className="card card-border card-shadow overflow-hidden">
-              <div className="p-4 bg-gray-50/50 dark:bg-gray-800/60 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
-                <span className="text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider">
-                  Direct Side-by-Side Comparison
-                </span>
-                <span className="text-[11px] font-mono text-primary font-semibold">Key Urban Indicators</span>
-              </div>
-
-              <div className="divide-y divide-gray-100 dark:divide-gray-700/80">
-                {[
-                  {
-                    label: 'Ground Surface Temperature',
-                    icon: <Thermometer className="w-4 h-4 text-primary" />,
-                    valA: `${comparison.city_a.avg_lst}°C`,
-                    valB: `${comparison.city_b.avg_lst}°C`,
-                    diff: `${(comparison.city_a.avg_lst - comparison.city_b.avg_lst).toFixed(1)}°C`,
-                    advantage: comparison.city_a.avg_lst < comparison.city_b.avg_lst ? comparison.city_a.name : comparison.city_b.name,
-                  },
-                  {
-                    label: 'Air Temperature',
-                    icon: <Thermometer className="w-4 h-4 text-primary" />,
-                    valA: comparison.city_a.ambient_temp !== undefined ? `${comparison.city_a.ambient_temp}°C` : 'N/A',
-                    valB: comparison.city_b.ambient_temp !== undefined ? `${comparison.city_b.ambient_temp}°C` : 'N/A',
-                    diff: comparison.city_a.ambient_temp && comparison.city_b.ambient_temp ? `${(comparison.city_a.ambient_temp - comparison.city_b.ambient_temp).toFixed(1)}°C` : '—',
-                    advantage: (comparison.city_a.ambient_temp || 0) < (comparison.city_b.ambient_temp || 0) ? comparison.city_a.name : comparison.city_b.name,
-                  },
-                  {
-                    label: 'Heat Intensity Score',
-                    icon: <Activity className="w-4 h-4 text-primary" />,
-                    valA: comparison.city_a.heat_hazard_index !== undefined ? `${comparison.city_a.heat_hazard_index}/100` : 'N/A',
-                    valB: comparison.city_b.heat_hazard_index !== undefined ? `${comparison.city_b.heat_hazard_index}/100` : 'N/A',
-                    diff: comparison.city_a.heat_hazard_index && comparison.city_b.heat_hazard_index ? `${comparison.city_a.heat_hazard_index - comparison.city_b.heat_hazard_index}` : '—',
-                    advantage: (comparison.city_a.heat_hazard_index || 0) < (comparison.city_b.heat_hazard_index || 0) ? comparison.city_a.name : comparison.city_b.name,
-                  },
-                  {
-                    label: 'Resident Vulnerability Score',
-                    icon: <ShieldCheck className="w-4 h-4 text-primary" />,
-                    valA: comparison.city_a.vulnerability_index !== undefined ? `${comparison.city_a.vulnerability_index}/100` : 'N/A',
-                    valB: comparison.city_b.vulnerability_index !== undefined ? `${comparison.city_b.vulnerability_index}/100` : 'N/A',
-                    diff: comparison.city_a.vulnerability_index && comparison.city_b.vulnerability_index ? `${comparison.city_a.vulnerability_index - comparison.city_b.vulnerability_index}` : '—',
-                    advantage: (comparison.city_a.vulnerability_index || 0) < (comparison.city_b.vulnerability_index || 0) ? comparison.city_a.name : comparison.city_b.name,
-                  },
-                  {
-                    label: 'Plant & Tree Density',
-                    icon: <Leaf className="w-4 h-4 text-primary" />,
-                    valA: comparison.city_a.ndvi.toFixed(2),
-                    valB: comparison.city_b.ndvi.toFixed(2),
-                    diff: (comparison.city_a.ndvi - comparison.city_b.ndvi).toFixed(2),
-                    advantage: comparison.city_a.ndvi > comparison.city_b.ndvi ? comparison.city_a.name : comparison.city_b.name,
-                  },
-                  {
-                    label: 'Tree Canopy Coverage',
-                    icon: <Leaf className="w-4 h-4 text-primary" />,
-                    valA: `${comparison.city_a.green_cover_percent}%`,
-                    valB: `${comparison.city_b.green_cover_percent}%`,
-                    diff: `${comparison.city_a.green_cover_percent - comparison.city_b.green_cover_percent}%`,
-                    advantage: comparison.city_a.green_cover_percent > comparison.city_b.green_cover_percent ? comparison.city_a.name : comparison.city_b.name,
-                  },
-                  {
-                    label: 'Building Density',
-                    icon: <Building className="w-4 h-4 text-primary" />,
-                    valA: `${comparison.city_a.building_density_percent}%`,
-                    valB: `${comparison.city_b.building_density_percent}%`,
-                    diff: `${comparison.city_a.building_density_percent - comparison.city_b.building_density_percent}%`,
-                    advantage: comparison.city_a.building_density_percent < comparison.city_b.building_density_percent ? comparison.city_a.name : comparison.city_b.name,
-                  },
-                  {
-                    label: 'Estimated Population Exposure Proxy',
-                    icon: <Users className="w-4 h-4 text-primary" />,
-                    valA: `${comparison.city_a.population_density.toLocaleString()} /km²`,
-                    valB: `${comparison.city_b.population_density.toLocaleString()} /km²`,
-                    diff: `${Math.abs(comparison.city_a.population_density - comparison.city_b.population_density).toLocaleString()} /km²`,
-                    advantage: 'Population',
-                  },
-                ].map((row, idx) => (
-                  <div
-                    key={idx}
-                    className="grid grid-cols-12 items-center px-5 py-3.5 text-xs hover:bg-gray-50/60 dark:hover:bg-gray-750/30 transition-colors"
-                  >
-                    <div className="col-span-5 flex items-center gap-2.5 font-medium text-gray-700 dark:text-gray-300">
-                      {row.icon}
-                      <span>{row.label}</span>
-                    </div>
-                    <div className="col-span-2 text-right font-mono font-bold text-gray-900 dark:text-gray-100">
-                      {row.valA}
-                    </div>
-                    <div className="col-span-2 text-right font-mono font-bold text-gray-900 dark:text-gray-100">
-                      {row.valB}
-                    </div>
-                    <div className="col-span-3 text-right">
-                      <span className="tag bg-primary/10 border-primary/20 text-primary font-mono text-[10px]">
-                        {row.advantage} {row.diff.startsWith('-') ? row.diff : `+${row.diff}`}
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* Comparative Synthesis Verdict */}
-            <div className="card card-border card-shadow p-5 bg-white dark:bg-gray-800 space-y-2">
-              <span className="text-xs font-bold text-gray-900 dark:text-gray-100 flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-primary" /> Comparison Summary
-              </span>
-              <p className="text-xs text-gray-600 dark:text-gray-300 leading-relaxed">
-                {comparison.city_a.avg_lst < comparison.city_b.avg_lst
-                  ? `${comparison.city_a.name} has a ${Math.abs(comparison.city_a.avg_lst - comparison.city_b.avg_lst).toFixed(1)}°C lower ground temperature than ${comparison.city_b.name}, benefiting from higher tree and greenery coverage (${comparison.city_a.green_cover_percent}% vs ${comparison.city_b.green_cover_percent}%).`
-                  : `${comparison.city_b.name} is ${Math.abs(comparison.city_a.avg_lst - comparison.city_b.avg_lst).toFixed(1)}°C cooler than ${comparison.city_a.name}. Higher building and concrete density in ${comparison.city_a.name} traps more daytime solar heat.`}
-              </p>
-            </div>
-          </div>
-        )}
+    <Page title="Compare cities" description="Two places side by side. The better value in each row is marked.">
+      <div className="flex items-end gap-3">
+        {picker('First city', cityA, setCityA)}
+        <button
+          onClick={() => {
+            setCityA(cityB);
+            setCityB(cityA);
+          }}
+          className="btn btn-secondary btn-icon h-10 w-10"
+          aria-label="Swap cities"
+          title="Swap cities"
+        >
+          <ArrowLeftRight className="h-4 w-4" />
+        </button>
+        {picker('Second city', cityB, setCityB)}
       </div>
-    </div>
+
+      {error ? (
+        <ErrorNote message={error} onRetry={load} />
+      ) : !comparison ? (
+        <Loading label={`Comparing ${cityA} and ${cityB}`} />
+      ) : (
+        <>
+          {comparison.diurnal_confounding_warning && (
+            <p className="rounded-2xl bg-warning-subtle p-4 text-gray-800 dark:text-gray-100">{comparison.diurnal_confounding_warning}</p>
+          )}
+
+          <div className="panel overflow-x-auto">
+            <table className="w-full min-w-[520px] text-[13px]">
+              <thead>
+                <tr className="border-b border-border align-top">
+                  <th className="px-5 py-4 text-left text-xs font-semibold text-gray-500 dark:text-gray-400">Measure</th>
+                  {[comparison.city_a, comparison.city_b].map((c, i) => (
+                    <th key={i} className="px-5 py-4 text-right">
+                      <span className="display block text-xl text-gray-900 dark:text-white">{c.name}</span>
+                      <span className="mt-1.5 inline-block"><RiskTag level={c.heat_risk} /></span>
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {ROWS.map((row) => {
+                  const a = row.get(comparison.city_a);
+                  const b = row.get(comparison.city_b);
+                  const winner =
+                    row.better && a !== undefined && b !== undefined && a !== b ? ((row.better === 'lower' ? a < b : a > b) ? 'a' : 'b') : null;
+                  const cell = (value: number | undefined, isWinner: boolean) => (
+                    <td className="px-5 py-3 text-right">
+                      <span className={`inline-block rounded-md px-2 py-1 ${isWinner ? 'bg-success-subtle font-bold text-gray-900 dark:text-white' : 'text-gray-700 dark:text-gray-200'}`}>
+                        {format(value, row.digits, row.unit)}
+                        {isWinner && <span className="sr-only"> (better)</span>}
+                      </span>
+                    </td>
+                  );
+                  return (
+                    <tr key={row.label}>
+                      <th scope="row" className="px-5 py-3 text-left font-medium text-gray-700 dark:text-gray-200">{row.label}</th>
+                      {cell(a, winner === 'a')}
+                      {cell(b, winner === 'b')}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          <Panel title="Summary" note={comparison.data_provenance_note}>
+            <p className="max-w-[75ch] text-gray-700 dark:text-gray-200">{comparison.comparative_summary}</p>
+          </Panel>
+        </>
+      )}
+    </Page>
   );
 }

@@ -16,8 +16,6 @@ interface HistoricalValidationChartProps {
 /**
  * HistoricalValidationChart — Predicted vs. observed NO₂ comparison for
  * 2 stored historical periods. Line/bar combo chart using pure SVG.
- *
- * Satisfies ENR-01: "Validate against historical periods" + "not just a live snapshot".
  */
 export default function HistoricalValidationChart({
   cityName,
@@ -85,12 +83,12 @@ export default function HistoricalValidationChart({
     .join(' ');
 
   return (
-    <div className="bg-white dark:bg-gray-900/95 backdrop-blur-xl border border-gray-200 dark:border-white/10 rounded-2xl p-5 shadow-sm w-full text-gray-900 dark:text-white">
+    <div className="bg-white dark:bg-gray-900/95 border border-gray-200 dark:border-white/10 rounded-2xl p-5 shadow-sm w-full text-gray-900 dark:text-white">
       {/* Header */}
       <div className="flex items-center justify-between mb-3">
         <div className="flex items-center gap-2">
           <History className="w-4 h-4 text-indigo-500 dark:text-indigo-400" />
-          <span className="text-gray-900 dark:text-white text-xs font-bold uppercase tracking-wider">
+          <span className="text-gray-900 dark:text-white text-xs font-bold">
             Historical Validation
           </span>
         </div>

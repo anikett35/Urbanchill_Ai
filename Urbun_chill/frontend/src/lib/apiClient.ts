@@ -175,6 +175,11 @@ export interface MlopsHealthSummary {
   inference_latency_ms?: number;
   total_inferences_logged: number;
   drift_status: string;
+  recent_drift_analysis?: {
+    sample_count: number;
+    psi_interpretation: string;
+    feature_drifts: Record<string, { baseline_mean: number; current_mean: number; status: string }>;
+  };
   overall_psi?: number;
   feature_importances: Record<string, number>;
   benchmark_comparison?: Array<{
@@ -200,19 +205,12 @@ export async function fetchCityAnalysis(city: CityResult): Promise<AnalyzeResult
   }
 
   const data = await res.json();
+  // Pass every field through: the dashboard needs air temperature, data quality
+  // and provenance, not only the headline numbers.
   return {
+    ...data,
     heatRisk: data.heatRisk as HeatRisk,
     confidence: data.calibratedConfidence ?? data.confidence,
-    lst: data.lst,
-    ndvi: data.ndvi,
-    uvIndex: data.uvIndex,
-    humidity: data.humidity,
-    airQualityIndex: data.airQualityIndex,
-    recommendations: data.recommendations,
-    topHeatZones: data.topHeatZones,
-    weeklyForecast: data.weeklyForecast,
-    heatHazardIndex: data.heatHazardIndex,
-    vulnerabilityIndex: data.vulnerabilityIndex,
   };
 }
 
@@ -229,7 +227,7 @@ export async function fetchCitySpatialGrid(cityName: string, lat?: number, lon?:
   }
   const data = await res.json();
   if (data.geojson && Array.isArray(data.geojson.features)) {
-    return data.geojson.features.map((f: any) => f.properties as SpatialSector);
+    return data.geojson.features.map((f: { properties: SpatialSector }) => f.properties);
   }
   return [];
 }
@@ -357,7 +355,7 @@ export async function triggerRetrain(nSamples: number = 2000): Promise<{
 }
 
 // ── 8. PDF Report Export ────────────────────────────────────────────────────
-export async function downloadPdfReport(cityName: string, analysisData?: any): Promise<void> {
+export async function downloadPdfReport(cityName: string, analysisData?: unknown): Promise<void> {
   const res = await fetch(`${API_BASE}/report`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

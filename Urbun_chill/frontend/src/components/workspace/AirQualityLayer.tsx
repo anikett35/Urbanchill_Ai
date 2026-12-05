@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Wind, AlertTriangle, Info, X } from 'lucide-react';
+import { Wind, Info } from 'lucide-react';
 import mapboxgl from 'mapbox-gl';
 import ObservedModeledBadge from './ObservedModeledBadge';
 import type { AirQualityResult, HotspotResult, NO2RiskLevel } from '@/lib/apiClient';
@@ -46,15 +46,6 @@ export default function AirQualityLayer({
   isLoading,
   onCellClick,
 }: AirQualityLayerProps) {
-  const popupRef = useRef<mapboxgl.Popup | null>(null);
-  const [hoveredCell, setHoveredCell] = useState<{
-    no2: number;
-    risk: NO2RiskLevel;
-    cellId: string;
-    x: number;
-    y: number;
-  } | null>(null);
-
   // Build GeoJSON FeatureCollection from grid cells
   const buildGeoJSON = useCallback(
     (data: AirQualityResult): GeoJSON.FeatureCollection => {
@@ -225,11 +216,11 @@ export default function AirQualityLayer({
             initial={{ opacity: 0, x: 20 }}
             animate={{ opacity: 1, x: 0 }}
             exit={{ opacity: 0, x: 20 }}
-            className="absolute right-4 top-24 z-20 bg-gray-900/90 backdrop-blur-xl border border-white/10 rounded-2xl p-4 shadow-2xl w-56"
+            className="absolute right-4 top-24 z-20 bg-gray-900/90 border border-white/10 rounded-2xl p-4 shadow-2xl w-56"
           >
             <div className="flex items-center gap-2 mb-3">
               <Wind className="w-4 h-4 text-sky-400" />
-              <span className="text-white text-xs font-bold uppercase tracking-wider">
+              <span className="text-white text-xs font-bold">
                 NO₂ Air Quality
               </span>
               <ObservedModeledBadge source="observed" size="sm" />
@@ -271,7 +262,7 @@ export default function AirQualityLayer({
               </div>
               <div className="flex items-center gap-1.5 mt-2">
                 <Info className="w-3 h-3 text-white/30" />
-                <span className="text-white/30 text-[9px] leading-tight">
+                <span className="text-white/30 text-[11px] leading-tight">
                   CAMS Reanalysis — {airQualityData.date}
                 </span>
               </div>

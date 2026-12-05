@@ -11,34 +11,24 @@ interface ThemeContextType {
 }
 
 const ThemeContext = createContext<ThemeContextType>({
-  mode: 'dark',
+  mode: 'light',
   toggleTheme: () => {},
   setMode: () => {},
 });
 
+function applyTheme(newMode: ThemeMode) {
+  document.documentElement.classList.toggle('dark', newMode === 'dark');
+}
+
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const [mode, setModeState] = useState<ThemeMode>('dark');
-  const [mounted, setMounted] = useState(false);
+  const [mode, setModeState] = useState<ThemeMode>('light');
 
   useEffect(() => {
-    setMounted(true);
     const saved = localStorage.getItem('urbanchill_theme') as ThemeMode | null;
-    if (saved === 'light' || saved === 'dark') {
-      setModeState(saved);
-      applyTheme(saved);
-    } else {
-      applyTheme('dark');
-    }
+    const initial: ThemeMode = saved === 'dark' ? 'dark' : 'light';
+    setModeState(initial);
+    applyTheme(initial);
   }, []);
-
-  const applyTheme = (newMode: ThemeMode) => {
-    const root = document.documentElement;
-    if (newMode === 'dark') {
-      root.classList.add('dark');
-    } else {
-      root.classList.remove('dark');
-    }
-  };
 
   const toggleTheme = () => {
     const next = mode === 'dark' ? 'light' : 'dark';

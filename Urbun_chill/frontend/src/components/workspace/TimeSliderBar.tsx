@@ -23,7 +23,6 @@ interface TimeSliderBarProps {
   onClose?: () => void;
 }
 
-const YEARS = [2018, 2019, 2020, 2021, 2022, 2023, 2024, 2025, 2026];
 
 export default function TimeSliderBar({
   currentYear,
@@ -43,7 +42,7 @@ export default function TimeSliderBar({
         if (active && Array.isArray(data) && data.length > 0) {
           setTimelineData(data);
         }
-      } catch (e) {
+      } catch {
         // Non-blocking
       }
     }
@@ -66,7 +65,7 @@ export default function TimeSliderBar({
       <div
         className="
           flex items-center gap-3 px-3.5 py-2 rounded-2xl
-          bg-slate-900/95 dark:bg-gray-900/95 backdrop-blur-2xl
+          bg-slate-900/95 dark:bg-gray-900/95
           border border-gray-700/80
           shadow-2xl text-gray-100
           pointer-events-auto select-none
@@ -156,7 +155,7 @@ export default function TimeSliderBar({
       className="
         card card-border card-shadow
         flex flex-col gap-2.5 px-5 py-3 rounded-2xl
-        bg-slate-900/95 dark:bg-gray-900/95 backdrop-blur-2xl
+        bg-slate-900/95 dark:bg-gray-900/95
         border border-gray-700/80
         shadow-2xl text-gray-100
         pointer-events-auto select-none
@@ -201,20 +200,20 @@ export default function TimeSliderBar({
       {yearData && (
         <div className="grid grid-cols-4 gap-2 px-3 py-2 rounded-xl bg-slate-800/80 border border-gray-700/80 text-center">
           <div className="space-y-0.5">
-            <span className="text-[9px] uppercase text-gray-400 font-semibold block flex items-center justify-center gap-1">
+            <span className="text-[11px] text-gray-400 font-semibold block flex items-center justify-center gap-1">
               <Thermometer className="w-2.5 h-2.5 text-red-400" />
               <span>Surface Heat</span>
             </span>
             <span className="text-xs font-bold font-mono text-white">{yearData.avg_lst}°C</span>
             {currentYear < 2026 && (
-              <span className="text-[8.5px] text-emerald-400 font-semibold block">
+              <span className="text-[11px] text-emerald-400 font-semibold block">
                 {((yearData.avg_lst - (timelineData[timelineData.length - 1]?.avg_lst ?? 28.8))).toFixed(1)}°C vs 2026
               </span>
             )}
           </div>
 
           <div className="space-y-0.5">
-            <span className="text-[9px] uppercase text-gray-400 font-semibold block flex items-center justify-center gap-1">
+            <span className="text-[11px] text-gray-400 font-semibold block flex items-center justify-center gap-1">
               <Leaf className="w-2.5 h-2.5 text-emerald-400" />
               <span>Canopy Cover</span>
             </span>
@@ -222,7 +221,7 @@ export default function TimeSliderBar({
           </div>
 
           <div className="space-y-0.5">
-            <span className="text-[9px] uppercase text-gray-400 font-semibold block flex items-center justify-center gap-1">
+            <span className="text-[11px] text-gray-400 font-semibold block flex items-center justify-center gap-1">
               <Building className="w-2.5 h-2.5 text-indigo-400" />
               <span>Built-Up Area</span>
             </span>
@@ -230,7 +229,7 @@ export default function TimeSliderBar({
           </div>
 
           <div className="space-y-0.5">
-            <span className="text-[9px] uppercase text-gray-400 font-semibold block flex items-center justify-center gap-1">
+            <span className="text-[11px] text-gray-400 font-semibold block flex items-center justify-center gap-1">
               <AlertTriangle className="w-2.5 h-2.5 text-amber-400" />
               <span>Historical Risk</span>
             </span>
@@ -313,7 +312,7 @@ export default function TimeSliderBar({
         </div>
       </div>
 
-      <div className="text-[8.5px] text-gray-400 font-sans leading-tight border-t border-gray-800 pt-1">
+      <div className="text-[11px] text-gray-400 font-sans leading-tight border-t border-gray-800 pt-1">
         Reconstructed multi-year indicators anchored to real-time observations with IPCC urban expansion trajectory.
       </div>
     </div>

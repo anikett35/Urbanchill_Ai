@@ -1,17 +1,7 @@
 'use client';
 
 import React, { useState, useMemo, useCallback } from 'react';
-import {
-  Globe2,
-  MapPin,
-  ChevronRight,
-  Search,
-  Building,
-  Landmark,
-  Compass,
-  ArrowRight,
-  Loader2,
-} from 'lucide-react';
+import { MapPin, ChevronRight, Search, Loader2 } from 'lucide-react';
 import type { CityResult, AdministrativeLevel } from '@/lib/globeConfig';
 import { NOMINATIM_BASE } from '@/lib/globeConfig';
 
@@ -423,7 +413,7 @@ export default function HierarchicalLocationSelector({
             return;
           }
         }
-      } catch (err) {
+      } catch {
         // Fallback to verified local node coordinates and bounding box
       }
 
@@ -466,7 +456,7 @@ export default function HierarchicalLocationSelector({
       });
       const data = await res.json();
       if (Array.isArray(data)) {
-        const mapped: CityResult[] = data.map((item: any) => {
+        const mapped: CityResult[] = data.map((item: any) => { // eslint-disable-line @typescript-eslint/no-explicit-any
           const addr = item.address || {};
           const bbox: [number, number, number, number] | undefined =
             Array.isArray(item.boundingbox) && item.boundingbox.length === 4
@@ -505,63 +495,73 @@ export default function HierarchicalLocationSelector({
 
   const [showHierarchy, setShowHierarchy] = useState(false);
 
-  return (
-    <div className={`w-full text-left space-y-3.5 ${className}`}>
-      {/* ── Primary Omnisearch Bar ── */}
-      <div className="relative">
-        <div className="relative flex items-center">
-          <Search className="w-4 h-4 text-gray-400 absolute left-3.5 pointer-events-none" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => {
-              setSearchQuery(e.target.value);
-              handleLiveSearch(e.target.value);
-            }}
-            placeholder="Search any locality, taluka, district, or city worldwide..."
-            className="w-full pl-10 pr-10 py-2.5 rounded-xl bg-gray-800/90 border border-gray-700/80 text-xs sm:text-sm font-medium text-gray-100 placeholder-gray-400 outline-none focus:border-primary focus:ring-1 focus:ring-primary/30 transition-all"
-          />
-          {isSearching && (
-            <Loader2 className="w-4 h-4 text-primary absolute right-3.5 animate-spin pointer-events-none" />
-          )}
-        </div>
 
-        {/* Instant Search Results Dropdown */}
+  /** Choosing a level resets everything below it to the first available entry. */
+  const cascade = (country: string, state?: string, district?: string, taluka?: string) => {
+    const states_ = HIERARCHY_DATA[country]?.states || {};
+    const st = state ?? Object.keys(states_)[0] ?? '';
+    const districts_ = states_[st]?.districts || {};
+    const di = district ?? Object.keys(districts_)[0] ?? '';
+    const talukas_ = districts_[di]?.talukas || {};
+    const ta = taluka ?? Object.keys(talukas_)[0] ?? '';
+    setSelectedCountry(country);
+    setSelectedState(st);
+    setSelectedDistrict(di);
+    setSelectedTaluka(ta);
+    setSelectedArea(talukas_[ta]?.areas[0] || '');
+  };
+
+  const levels = [
+    { label: 'Country', value: selectedCountry, options: Object.keys(HIERARCHY_DATA), onChange: (v: string) => cascade(v) },
+    { label: 'State', value: selectedState, options: states, onChange: (v: string) => cascade(selectedCountry, v) },
+    { label: 'District', value: selectedDistrict, options: districts, onChange: (v: string) => cascade(selectedCountry, selectedState, v) },
+    { label: 'Taluka', value: selectedTaluka, options: talukas, onChange: (v: string) => cascade(selectedCountry, selectedState, selectedDistrict, v) },
+    { label: 'Area or ward', value: selectedArea, options: areas, onChange: setSelectedArea },
+  ];
+
+  return (
+    <div className={`w-full space-y-4 text-left ${className}`}>
+      <div className="relative">
+        <Search className="pointer-events-none absolute left-3.5 top-3 h-4 w-4 text-gray-400" aria-hidden="true" />
+        <input
+          type="search"
+          value={searchQuery}
+          onChange={(e) => {
+            setSearchQuery(e.target.value);
+            handleLiveSearch(e.target.value);
+          }}
+          placeholder="City, taluka or neighbourhood"
+          aria-label="Search for a place"
+          className="field pl-10 pr-10"
+        />
+        {isSearching && <Loader2 className="pointer-events-none absolute right-3.5 top-3 h-4 w-4 animate-spin text-primary" />}
+
         {liveResults.length > 0 && (
-          <div className="absolute z-50 left-0 right-0 mt-2 p-1.5 rounded-xl bg-gray-900 border border-gray-700 shadow-2xl space-y-1 max-h-56 overflow-y-auto">
+          <ul className="absolute inset-x-0 top-full z-50 mt-1.5 max-h-64 overflow-y-auto rounded-xl border border-border bg-card p-1 shadow-2xl">
             {liveResults.map((r, i) => (
-              <button
-                key={`${r.lat}-${r.lon}-${i}`}
-                type="button"
-                onClick={() => {
-                  setLiveResults([]);
-                  setSearchQuery('');
-                  onLocationSelected(r);
-                }}
-                className="w-full text-left flex items-center justify-between gap-3 px-3 py-2 rounded-lg hover:bg-gray-800 transition-colors cursor-pointer text-xs group"
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <MapPin className="w-3.5 h-3.5 text-primary shrink-0" />
-                  <div className="min-w-0">
-                    <div className="font-semibold text-gray-100 group-hover:text-white truncate">{r.name}</div>
-                    <div className="text-[11px] text-gray-400 truncate">{r.displayName}</div>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <span className="text-[10px] font-mono px-2 py-0.5 rounded-md bg-gray-800 text-gray-400 border border-gray-700 capitalize">
-                    {r.level || 'area'}
+              <li key={`${r.lat}-${r.lon}-${i}`}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLiveResults([]);
+                    setSearchQuery('');
+                    onLocationSelected(r);
+                  }}
+                  className="flex w-full items-start gap-2.5 rounded-lg px-3 py-2 text-left hover:bg-gray-100 dark:hover:bg-gray-750"
+                >
+                  <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+                  <span className="min-w-0">
+                    <span className="block truncate font-semibold text-gray-900 dark:text-white">{r.name}</span>
+                    <span className="block truncate text-xs text-gray-500 dark:text-gray-400">{r.displayName}</span>
                   </span>
-                  <ChevronRight className="w-3.5 h-3.5 text-gray-500 group-hover:text-primary transition-transform group-hover:translate-x-0.5" />
-                </div>
-              </button>
+                </button>
+              </li>
             ))}
-          </div>
+          </ul>
         )}
       </div>
 
-      {/* ── Quick Presets (Popular Hubs) ── */}
-      <div className="flex flex-wrap items-center gap-1.5 text-xs">
-        <span className="text-gray-400 text-xs font-medium mr-1">Popular:</span>
+      <div className="flex flex-wrap gap-1.5" role="group" aria-label="Popular places">
         {[
           { name: 'Pune', desc: 'Pune, Maharashtra, India', lat: 18.5204, lon: 73.8567, bbox: [18.28, 18.74, 73.63, 74.20], level: 'district' },
           { name: 'Kothrud', desc: 'Kothrud, Pune, Maharashtra', lat: 18.5074, lon: 73.8077, bbox: [18.48, 18.53, 73.78, 73.83], level: 'area' },
@@ -580,118 +580,45 @@ export default function HierarchicalLocationSelector({
                 lon: item.lon,
                 displayName: item.desc,
                 bbox: item.bbox as [number, number, number, number],
-                level: item.level as any,
+                level: item.level as AdministrativeLevel,
                 hierarchy: { country: 'Global', state: '', district: item.name, taluka: item.name, area: item.name },
               });
             }}
-            className="px-2.5 py-1 rounded-lg bg-gray-800/80 hover:bg-primary/20 border border-gray-700/80 hover:border-primary/40 text-gray-300 hover:text-white text-xs font-medium transition-all cursor-pointer"
+            className="btn btn-secondary h-8"
           >
             {item.name}
           </button>
         ))}
       </div>
 
-      {/* ── Expandable Administrative Drilldown ── */}
-      <div className="pt-2 border-t border-gray-800">
+      <div className="border-t border-border pt-3">
         <button
           type="button"
           onClick={() => setShowHierarchy(!showHierarchy)}
-          className="flex items-center justify-between w-full text-xs text-gray-400 hover:text-gray-200 transition-colors py-1 cursor-pointer select-none"
+          aria-expanded={showHierarchy}
+          className="flex w-full items-center justify-between py-1 text-[13px] font-semibold text-gray-700 hover:text-gray-900 dark:text-gray-200 dark:hover:text-white"
         >
-          <div className="flex items-center gap-2">
-            <Compass className="w-3.5 h-3.5 text-primary" />
-            <span className="font-medium">Browse administrative hierarchy (Country → State → Taluka → Ward)</span>
-          </div>
-          <ChevronRight className={`w-3.5 h-3.5 text-gray-500 transition-transform duration-200 ${showHierarchy ? 'rotate-90 text-primary' : ''}`} />
+          Browse by region
+          <ChevronRight className={`h-4 w-4 transition-transform ${showHierarchy ? 'rotate-90' : ''}`} />
         </button>
 
         {showHierarchy && (
-          <div className="mt-2.5 p-3 rounded-xl bg-gray-800/50 border border-gray-700/60 space-y-2.5">
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              {/* Country */}
-              <div>
-                <label className="block text-[10px] font-medium text-gray-400 mb-1">Country</label>
-                <select
-                  value={selectedCountry}
-                  onChange={(e) => {
-                    const c = e.target.value;
-                    setSelectedCountry(c);
-                    const firstState = Object.keys(HIERARCHY_DATA[c]?.states || {})[0] || '';
-                    setSelectedState(firstState);
-                    const firstDist = Object.keys(HIERARCHY_DATA[c]?.states?.[firstState]?.districts || {})[0] || '';
-                    setSelectedDistrict(firstDist);
-                    const firstTal = Object.keys(HIERARCHY_DATA[c]?.states?.[firstState]?.districts?.[firstDist]?.talukas || {})[0] || '';
-                    setSelectedTaluka(firstTal);
-                    const firstArea = HIERARCHY_DATA[c]?.states?.[firstState]?.districts?.[firstDist]?.talukas?.[firstTal]?.areas[0] || '';
-                    setSelectedArea(firstArea);
-                  }}
-                  className="w-full py-1.5 px-2 rounded-lg bg-gray-800 border border-gray-700 text-xs text-gray-200 outline-none focus:border-primary cursor-pointer"
-                >
-                  {Object.keys(HIERARCHY_DATA).map((c) => (
-                    <option key={c} value={c} className="bg-gray-800 text-gray-100">{c}</option>
-                  ))}
-                </select>
-              </div>
-
-              {/* State */}
-              <div>
-                <label className="block text-[10px] font-medium text-gray-400 mb-1">State</label>
-                <select
-                  value={selectedState}
-                  onChange={(e) => {
-                    const s = e.target.value;
-                    setSelectedState(s);
-                    const firstDist = Object.keys(stateNode?.districts || {})[0] || '';
-                    setSelectedDistrict(firstDist);
-                    const firstTal = Object.keys(stateNode?.districts?.[firstDist]?.talukas || {})[0] || '';
-                    setSelectedTaluka(firstTal);
-                    const firstArea = stateNode?.districts?.[firstDist]?.talukas?.[firstTal]?.areas[0] || '';
-                    setSelectedArea(firstArea);
-                  }}
-                  className="w-full py-1.5 px-2 rounded-lg bg-gray-800 border border-gray-700 text-xs text-gray-200 outline-none focus:border-primary cursor-pointer"
-                >
-                  {states.map((s) => (
-                    <option key={s} value={s} className="bg-gray-800 text-gray-100">{s}</option>
-                  ))}
-                </select>
-              </div>
-
-              {/* District / Taluka */}
-              <div>
-                <label className="block text-[10px] font-medium text-gray-400 mb-1">Taluka / Sub-district</label>
-                <select
-                  value={selectedTaluka}
-                  onChange={(e) => {
-                    const t = e.target.value;
-                    setSelectedTaluka(t);
-                    const firstArea = talukaNode?.areas[0] || '';
-                    setSelectedArea(firstArea);
-                  }}
-                  className="w-full py-1.5 px-2 rounded-lg bg-gray-800 border border-gray-700 text-xs text-gray-200 outline-none focus:border-primary cursor-pointer"
-                >
-                  {talukas.map((t) => (
-                    <option key={t} value={t} className="bg-gray-800 text-gray-100">{t}</option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Specific Ward / Area */}
-              <div>
-                <label className="block text-[10px] font-medium text-gray-400 mb-1">Area / Ward</label>
-                <select
-                  value={selectedArea}
-                  onChange={(e) => setSelectedArea(e.target.value)}
-                  className="w-full py-1.5 px-2 rounded-lg bg-gray-800 border border-gray-700 text-xs text-gray-200 outline-none focus:border-primary cursor-pointer"
-                >
-                  {areas.map((a) => (
-                    <option key={a} value={a} className="bg-gray-800 text-gray-100">{a}</option>
-                  ))}
-                </select>
-              </div>
+          <div className="mt-3 space-y-3">
+            <div className="grid grid-cols-2 gap-2.5">
+              {levels.map((level) => (
+                <label key={level.label} className="block last:col-span-2">
+                  <span className="mb-1 block text-xs text-gray-500 dark:text-gray-400">{level.label}</span>
+                  <select value={level.value} onChange={(e) => level.onChange(e.target.value)} className="field">
+                    {level.options.map((o) => (
+                      <option key={o} value={o}>{o}</option>
+                    ))}
+                  </select>
+                </label>
+              ))}
             </div>
-
             <button
               type="button"
+              disabled={isSearching}
               onClick={() => {
                 const query = `${selectedArea || selectedTaluka}, ${selectedDistrict}, ${selectedState}, ${selectedCountry}`;
                 const fallbackBbox: [number, number, number, number] = talukaNode?.bbox || [
@@ -709,10 +636,9 @@ export default function HierarchicalLocationSelector({
                   'area'
                 );
               }}
-              className="w-full py-2 px-4 rounded-xl bg-primary hover:bg-primary-mild text-white text-xs font-semibold flex items-center justify-center gap-2 transition-all cursor-pointer shadow-sm shadow-primary/20"
+              className="btn btn-primary btn-lg w-full"
             >
-              <span>Explore {selectedArea || selectedTaluka}</span>
-              <ArrowRight className="w-3.5 h-3.5" />
+              Open {selectedArea || selectedTaluka}
             </button>
           </div>
         )}

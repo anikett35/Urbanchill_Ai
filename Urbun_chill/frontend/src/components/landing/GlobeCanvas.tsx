@@ -11,7 +11,6 @@ import {
   GLOBE_RADIUS,
   CITY_CAM_DISTANCE,
   FLY_DURATION_SECONDS,
-  GLOBE_CITIES,
   AppState,
   CityResult,
   latLonToVector3,
@@ -58,6 +57,7 @@ function GlobeScene({
   pauseRotation,
 }: SceneProps) {
   const { camera } = useThree();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- three-globe controls have no shared type
   const controlsRef = useRef<any>(null);
   const arriveCalled = useRef(false);
 
@@ -77,7 +77,7 @@ function GlobeScene({
       .showAtmosphere(false);
 
     // Adjust globe material with emissive backing so it never renders pure black
-    const mat = (g as any).globeMaterial() as THREE.MeshPhongMaterial;
+    const mat = (g as unknown as { globeMaterial: () => THREE.MeshPhongMaterial }).globeMaterial();
     if (mat) {
       mat.color.set('#ffffff');
       mat.shininess = 25;
@@ -295,7 +295,7 @@ export default function GlobeCanvas({
     <div
       className="fixed inset-0 z-0"
       aria-hidden="true"
-      style={{ background: '#020817' }}
+      style={{ background: '#071318' }}
     >
       <Canvas
         camera={{ position: initialCameraPos, fov: 45, near: 0.1, far: 5000 }}

@@ -1,458 +1,225 @@
 'use client';
 
-import React, { useState } from 'react';
-import { motion } from 'framer-motion';
-import {
-  Sliders,
-  TreePine,
-  Sun,
-  Droplets,
-  Layers,
-  ArrowRight,
-  TrendingDown,
-  Sparkles,
-  RotateCcw,
-  Check,
-  ChevronRight,
-  ArrowLeft,
-} from 'lucide-react';
-
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Droplets, Layers, Loader2, Pin, RotateCcw, Sun, TreePine } from 'lucide-react';
 import { simulateCooling, type SimulationResult } from '@/lib/apiClient';
+import { ErrorNote, Loading, Page, Panel, RiskTag } from '@/components/ui/kit';
 
 interface SimulationViewProps {
   cityName: string;
-  onReturnToMap: () => void;
   onApplySimulation?: (result: SimulationResult) => void;
 }
 
-export default function SimulationView({
-  cityName,
-  onReturnToMap,
-  onApplySimulation,
-}: SimulationViewProps) {
-  const [treeCover, setTreeCover] = useState(15);
-  const [coolRoofs, setCoolRoofs] = useState(30);
-  const [urbanParks, setUrbanParks] = useState(2);
-  const [waterBodies, setWaterBodies] = useState(5);
+type Plan = { trees: number; roofs: number; parks: number; water: number };
 
-  const [isSimulating, setIsSimulating] = useState(false);
-  const [simResult, setSimResult] = useState<SimulationResult | null>(null);
-  const [hasApplied, setHasApplied] = useState(false);
+const DEFAULT_PLAN: Plan = { trees: 15, roofs: 30, parks: 2, water: 5 };
 
-  // Trigger simulation run
-  const handleRunSimulation = async () => {
-    setIsSimulating(true);
-    try {
-      const res = await simulateCooling({
-        city: cityName,
-        interventions: {
-          tree_canopy_cover_percent: treeCover,
-          cool_roof_adoption_percent: coolRoofs,
-          urban_parks_count: urbanParks,
-          water_bodies_expansion_percent: waterBodies,
-        },
-      });
-      setSimResult(res);
-      setHasApplied(false);
-    } catch (err) {
-      console.error('Simulation error:', err);
-    } finally {
-      setIsSimulating(false);
-    }
+const PRESETS: { name: string; plan: Plan }[] = [
+  { name: 'Tree planting', plan: { trees: 35, roofs: 15, parks: 5, water: 5 } },
+  { name: 'Cool roofs', plan: { trees: 10, roofs: 65, parks: 2, water: 0 } },
+  { name: 'Parks and water', plan: { trees: 25, roofs: 40, parks: 6, water: 15 } },
+  { name: 'Everything at once', plan: { trees: 50, roofs: 80, parks: 10, water: 25 } },
+];
+
+const CONTROLS: { key: keyof Plan; label: string; help: string; max: number; unit: (v: number) => string; icon: typeof Sun }[] = [
+  { key: 'trees', label: 'Tree canopy', help: 'Extra shade along streets and open land.', max: 50, unit: (v) => `+${v}%`, icon: TreePine },
+  { key: 'roofs', label: 'Reflective roofs', help: 'Share of roofs given a light, reflective coating.', max: 100, unit: (v) => `${v}%`, icon: Sun },
+  { key: 'parks', label: 'New neighbourhood parks', help: 'Green space that breaks up built blocks.', max: 12, unit: (v) => `${v}`, icon: Layers },
+  { key: 'water', label: 'Water bodies', help: 'Expanded ponds and water edges.', max: 25, unit: (v) => `+${v}%`, icon: Droplets },
+];
+
+export default function SimulationView({ cityName, onApplySimulation }: SimulationViewProps) {
+  const [plan, setPlan] = useState<Plan>(DEFAULT_PLAN);
+  const [result, setResult] = useState<SimulationResult | null>(null);
+  const [isRunning, setIsRunning] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const latestRequest = useRef(0);
+
+  /** Takes the plan as an argument so a preset never runs with the previous slider values. */
+  const run = useCallback(
+    async (next: Plan) => {
+      const id = ++latestRequest.current;
+      setIsRunning(true);
+      setError(null);
+      try {
+        const res = await simulateCooling({
+          city: cityName,
+          interventions: {
+            tree_canopy_cover_percent: next.trees,
+            cool_roof_adoption_percent: next.roofs,
+            urban_parks_count: next.parks,
+            water_bodies_expansion_percent: next.water,
+          },
+        });
+        if (id === latestRequest.current) setResult(res);
+      } catch (err) {
+        console.error('Simulation error:', err);
+        if (id === latestRequest.current) setError('The simulation did not run. Check that the analysis service is running.');
+      } finally {
+        if (id === latestRequest.current) setIsRunning(false);
+      }
+    },
+    [cityName]
+  );
+
+  useEffect(() => {
+    run(DEFAULT_PLAN);
+  }, [run]);
+
+  const choose = (next: Plan) => {
+    setPlan(next);
+    run(next);
   };
 
-  // Run automatically on initial mount
-  React.useEffect(() => {
-    handleRunSimulation();
-  }, [cityName]);
-
-  const handleReset = () => {
-    setTreeCover(15);
-    setCoolRoofs(30);
-    setUrbanParks(2);
-    setWaterBodies(5);
-    handleRunSimulation();
-  };
-
-  const handleApply = () => {
-    if (simResult && onApplySimulation) {
-      onApplySimulation(simResult);
-      setHasApplied(true);
-      setTimeout(() => setHasApplied(false), 3000);
-    }
-  };
-
-  const applyPreset = (preset: { trees: number; roofs: number; parks: number; water: number }) => {
-    setTreeCover(preset.trees);
-    setCoolRoofs(preset.roofs);
-    setUrbanParks(preset.parks);
-    setWaterBodies(preset.water);
-  };
+  const outcome = result?.before_vs_after;
+  const breakdown = result?.cooling_breakdown;
+  const parts = breakdown
+    ? [
+        ['Tree canopy', breakdown.from_tree_canopy_deg_c],
+        ['Reflective roofs', breakdown.from_cool_roofs_deg_c],
+        ['Parks', breakdown.from_parks_deg_c],
+        ['Water bodies', breakdown.from_water_deg_c],
+      ] as const
+    : [];
+  const largest = Math.max(0.01, ...parts.map(([, v]) => v));
 
   return (
-    <div className="flex-1 overflow-y-auto bg-gray-50 dark:bg-gray-900 text-gray-900 dark:text-gray-100 p-4 sm:p-6 lg:p-8">
-      <div className="max-w-7xl mx-auto space-y-6">
-        {/* ── Breadcrumb & Page Header ────────────────────────────────────── */}
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-4 border-b border-gray-200 dark:border-gray-800">
-          <div>
-            <div className="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400 mb-1">
-              <span>Digital Twin</span>
-              <ChevronRight className="w-3.5 h-3.5" />
-              <span className="font-semibold text-gray-700 dark:text-gray-300">{cityName}</span>
-              <ChevronRight className="w-3.5 h-3.5" />
-              <span className="text-primary font-bold">Resilience Planning</span>
-            </div>
-            <h1 className="text-2xl font-bold tracking-tight text-gray-900 dark:text-gray-100 flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
-                <Sliders className="w-4 h-4" />
-              </div>
-              Urban Cooling Simulator
-            </h1>
-            <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-              Test how planting trees, painting reflective roofs, and adding parks can reduce summer heat across {cityName}
-            </p>
-          </div>
-
-          <div className="flex items-center gap-2.5 shrink-0">
-            <button
-              onClick={handleReset}
-              className="button button-default rounded-xl px-3.5 py-2 text-xs flex items-center gap-1.5"
-              title="Reset sliders to baseline"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              Reset
+    <Page
+      title="Cooling simulator"
+      description={`Set targets for ${cityName} and see the modelled change in ground temperature.`}
+      actions={
+        <>
+          <button onClick={() => choose(DEFAULT_PLAN)} className="btn btn-secondary">
+            <RotateCcw className="h-4 w-4" />
+            Reset
+          </button>
+          {result && onApplySimulation && (
+            <button onClick={() => onApplySimulation(result)} disabled={isRunning} className="btn btn-primary">
+              <Pin className="h-4 w-4" />
+              Pin to map
             </button>
+          )}
+        </>
+      }
+    >
+      {error && <ErrorNote message={error} onRetry={() => run(plan)} />}
 
-            <button
-              onClick={onReturnToMap}
-              className="button button-default rounded-xl px-3.5 py-2 text-xs flex items-center gap-1.5"
-              title="Return to 3D Digital Twin Map"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              Back to 3D Map
-            </button>
-
-            {simResult && (
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+        <Panel title="Your plan">
+          <div className="mb-5 flex flex-wrap gap-1.5" role="group" aria-label="Starting points">
+            {PRESETS.map((p) => (
               <button
-                onClick={handleApply}
-                disabled={hasApplied}
-                className="button button-solid rounded-xl px-4 py-2 text-xs flex items-center gap-1.5 shadow-sm"
+                key={p.name}
+                onClick={() => choose(p.plan)}
+                aria-pressed={JSON.stringify(p.plan) === JSON.stringify(plan)}
+                className={`btn h-8 ${JSON.stringify(p.plan) === JSON.stringify(plan) ? 'btn-primary' : 'btn-secondary'}`}
               >
-                {hasApplied ? <Check className="w-3.5 h-3.5" /> : <Sparkles className="w-3.5 h-3.5" />}
-                {hasApplied ? 'Applied to 3D Map!' : 'Apply to 3D Map'}
+                {p.name}
               </button>
-            )}
-          </div>
-        </div>
-
-        {/* ── Quick Preset Chips ─────────────────────────────────────────── */}
-        <div className="card card-border card-shadow p-3.5 flex flex-wrap items-center gap-2">
-          <span className="text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider mr-2">
-            Action Presets:
-          </span>
-          <button
-            onClick={() => {
-              applyPreset({ trees: 35, roofs: 15, parks: 5, water: 5 });
-              setTimeout(handleRunSimulation, 50);
-            }}
-            className="px-3 py-1.5 rounded-xl bg-gray-100 dark:bg-gray-750 hover:bg-primary/10 hover:text-primary text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-700 text-xs font-medium transition-all"
-          >
-            🌿 Tree Planting (+35% Canopy)
-          </button>
-          <button
-            onClick={() => {
-              applyPreset({ trees: 10, roofs: 65, parks: 2, water: 0 });
-              setTimeout(handleRunSimulation, 50);
-            }}
-            className="px-3 py-1.5 rounded-xl bg-gray-100 dark:bg-gray-750 hover:bg-primary/10 hover:text-primary text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-700 text-xs font-medium transition-all"
-          >
-            ☀️ White Roofs (65% Cool Roofs)
-          </button>
-          <button
-            onClick={() => {
-              applyPreset({ trees: 25, roofs: 40, parks: 6, water: 15 });
-              setTimeout(handleRunSimulation, 50);
-            }}
-            className="px-3 py-1.5 rounded-xl bg-gray-100 dark:bg-gray-750 hover:bg-primary/10 hover:text-primary text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-700 text-xs font-medium transition-all"
-          >
-            💧 Green & Water (+15% Water, +6 Parks)
-          </button>
-          <button
-            onClick={() => {
-              applyPreset({ trees: 50, roofs: 80, parks: 10, water: 25 });
-              setTimeout(handleRunSimulation, 50);
-            }}
-            className="px-3 py-1.5 rounded-xl bg-primary/10 text-primary border border-primary/20 text-xs font-bold transition-all"
-          >
-            🚀 Maximum Cooling Plan (All Combined)
-          </button>
-        </div>
-
-        {/* ── 2-Column Responsive Dashboard Layout ──────────────────────── */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* Column 1: Intervention Controls (5 cols) */}
-          <div className="lg:col-span-5 space-y-4">
-            <div className="card card-border card-shadow p-5 space-y-4">
-              <div className="flex items-center justify-between pb-3 border-b border-gray-200 dark:border-gray-700">
-                <span className="text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider">
-                  Cooling Solutions
-                </span>
-                <span className="text-[11px] font-mono text-primary font-semibold">Adjust Levels</span>
-              </div>
-
-              {/* Tree Plantation Slider */}
-              <div className="p-4 rounded-xl bg-gray-50 dark:bg-gray-750 border border-gray-200 dark:border-gray-700 space-y-2">
-                <div className="flex items-center justify-between text-xs font-semibold">
-                  <span className="flex items-center gap-2 text-gray-800 dark:text-gray-200">
-                    <TreePine className="w-4 h-4 text-primary" /> Tree Canopy & Shaded Streets
-                  </span>
-                  <span className="font-mono text-primary font-bold text-sm">+{treeCover}%</span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={50}
-                  value={treeCover}
-                  onChange={(e) => setTreeCover(parseInt(e.target.value))}
-                  onMouseUp={handleRunSimulation}
-                  onTouchEnd={handleRunSimulation}
-                  className="w-full h-2 bg-gray-200 dark:bg-gray-700 rounded-full appearance-none cursor-pointer accent-primary"
-                  aria-label="Tree Canopy expansion percentage"
-                />
-                <p className="text-[11px] text-gray-500 dark:text-gray-400">
-                  Trees provide natural shade and cool surrounding air.
-                </p>
-              </div>
-
-              {/* Cool Reflective Roofs Slider */}
-              <div className="p-4 rounded-xl bg-gray-50 dark:bg-gray-750 border border-gray-200 dark:border-gray-700 space-y-2">
-                <div className="flex items-center justify-between text-xs font-semibold">
-                  <span className="flex items-center gap-2 text-gray-800 dark:text-gray-200">
-                    <Sun className="w-4 h-4 text-primary" /> Reflective White Roofs
-                  </span>
-                  <span className="font-mono text-primary font-bold text-sm">{coolRoofs}%</span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  value={coolRoofs}
-                  onChange={(e) => setCoolRoofs(parseInt(e.target.value))}
-                  onMouseUp={handleRunSimulation}
-                  onTouchEnd={handleRunSimulation}
-                  className="w-full h-2 bg-gray-200 dark:bg-gray-700 rounded-full appearance-none cursor-pointer accent-primary"
-                  aria-label="Cool roofs adoption percentage"
-                />
-                <p className="text-[11px] text-gray-500 dark:text-gray-400">
-                  Reflective coating stops roofs and buildings from trapping summer sun.
-                </p>
-              </div>
-
-              {/* Urban Parks Grid Slider */}
-              <div className="p-4 rounded-xl bg-gray-50 dark:bg-gray-750 border border-gray-200 dark:border-gray-700 space-y-2">
-                <div className="flex items-center justify-between text-xs font-semibold">
-                  <span className="flex items-center gap-2 text-gray-800 dark:text-gray-200">
-                    <Layers className="w-4 h-4 text-primary" /> Neighborhood Parks Added
-                  </span>
-                  <span className="font-mono text-primary font-bold text-sm">+{urbanParks} parks</span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={12}
-                  value={urbanParks}
-                  onChange={(e) => setUrbanParks(parseInt(e.target.value))}
-                  onMouseUp={handleRunSimulation}
-                  onTouchEnd={handleRunSimulation}
-                  className="w-full h-2 bg-gray-200 dark:bg-gray-700 rounded-full appearance-none cursor-pointer accent-primary"
-                  aria-label="Number of urban parks added"
-                />
-                <p className="text-[11px] text-gray-500 dark:text-gray-400">
-                  Neighborhood green spaces break up hot concrete blocks.
-                </p>
-              </div>
-
-              {/* Water Bodies Expansion */}
-              <div className="p-4 rounded-xl bg-gray-50 dark:bg-gray-750 border border-gray-200 dark:border-gray-700 space-y-2">
-                <div className="flex items-center justify-between text-xs font-semibold">
-                  <span className="flex items-center gap-2 text-gray-800 dark:text-gray-200">
-                    <Droplets className="w-4 h-4 text-primary" /> Ponds & Water Bodies
-                  </span>
-                  <span className="font-mono text-primary font-bold text-sm">+{waterBodies}%</span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={25}
-                  value={waterBodies}
-                  onChange={(e) => setWaterBodies(parseInt(e.target.value))}
-                  onMouseUp={handleRunSimulation}
-                  onTouchEnd={handleRunSimulation}
-                  className="w-full h-2 bg-gray-200 dark:bg-gray-700 rounded-full appearance-none cursor-pointer accent-primary"
-                  aria-label="Surface water expansion percentage"
-                />
-                <p className="text-[11px] text-gray-500 dark:text-gray-400">
-                  Ponds and water bodies cool passing breezes.
-                </p>
-              </div>
-
-              <button
-                onClick={handleRunSimulation}
-                disabled={isSimulating}
-                className="button button-solid w-full py-3 rounded-xl text-xs font-bold shadow-xs cursor-pointer"
-              >
-                {isSimulating ? 'Calculating Cooling…' : 'Calculate Cooling Impact'}
-              </button>
-            </div>
+            ))}
           </div>
 
-          {/* Column 2: Simulation Outcomes (7 cols) */}
-          <div className="lg:col-span-7 space-y-5">
-            {isSimulating && !simResult ? (
-              <div className="card card-border card-shadow p-12 text-center text-xs text-gray-500 dark:text-gray-400 animate-pulse">
-                Calculating cooling impact for {cityName}…
+          <div className="space-y-6">
+            {CONTROLS.map(({ key, label, help, max, unit, icon: Icon }) => (
+              <div key={key}>
+                <div className="mb-2 flex items-center justify-between gap-3">
+                  <label htmlFor={`plan-${key}`} className="flex items-center gap-2 font-semibold text-gray-900 dark:text-white">
+                    <Icon className="h-4 w-4 text-primary" aria-hidden="true" />
+                    {label}
+                  </label>
+                  <output className="display text-lg text-gray-900 dark:text-white">{unit(plan[key])}</output>
+                </div>
+                <input
+                  id={`plan-${key}`}
+                  type="range"
+                  min={0}
+                  max={max}
+                  value={plan[key]}
+                  onChange={(e) => setPlan({ ...plan, [key]: Number(e.target.value) })}
+                  onPointerUp={(e) => run({ ...plan, [key]: Number(e.currentTarget.value) })}
+                  onKeyUp={(e) => run({ ...plan, [key]: Number(e.currentTarget.value) })}
+                  className="range"
+                />
+                <p className="mt-1.5 text-xs text-gray-500 dark:text-gray-400">{help}</p>
               </div>
-            ) : simResult ? (
-              <>
-                {/* Projected Cooling Impact Banner */}
-                <motion.div
-                  initial={{ opacity: 0, y: 8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  className="card card-border card-shadow p-5 bg-white dark:bg-gray-800"
-                >
-                  <div className="flex items-center justify-between mb-3">
-                    <span className="text-xs font-bold text-gray-900 dark:text-gray-100 flex items-center gap-2">
-                      <Sparkles className="w-4 h-4 text-primary" /> Projected City Cooling Impact
-                    </span>
-                    <span className="px-2.5 py-1 rounded-full text-xs font-mono font-bold bg-primary/10 text-primary border border-primary/20 flex items-center gap-1">
-                      <TrendingDown className="w-3.5 h-3.5" />
-                      -{simResult.cooling_breakdown.total_lst_reduction_deg_c}°C Cooler
-                    </span>
+            ))}
+          </div>
+        </Panel>
+
+        <div className="space-y-5">
+          {!result && isRunning && <Loading label={`Modelling ${cityName}`} />}
+
+          {result && outcome && breakdown && (
+            <div className={`space-y-5 transition-opacity ${isRunning ? 'opacity-50' : ''}`} aria-busy={isRunning}>
+              <Panel
+                title="Modelled outcome"
+                aside={isRunning && <Loader2 className="h-4 w-4 animate-spin text-primary" aria-label="Updating" />}
+              >
+                <p className="display text-5xl text-gray-900 dark:text-white">{breakdown.total_lst_reduction_deg_c}°C cooler</p>
+                <p className="mt-2 text-gray-600 dark:text-gray-300">
+                  Ground temperature goes from {outcome.lst.before}°C to {outcome.lst.after}°C.
+                </p>
+                <dl className="mt-5 grid gap-4 border-t border-border pt-4 sm:grid-cols-3">
+                  <div>
+                    <dt className="text-xs">Greenery index</dt>
+                    <dd className="mt-1 font-semibold text-gray-900 dark:text-white">{outcome.ndvi.before} to {outcome.ndvi.after}</dd>
                   </div>
-
-                  <p className="text-xs text-gray-600 dark:text-gray-300 leading-relaxed mb-4">
-                    Scientific cooling models show how combined greenery, reflective roofs, and water bodies lower neighborhood temperatures safely and realistically.
-                  </p>
-
-                  {/* Before vs After KPI Cards */}
-                  <div className="grid grid-cols-3 gap-3 text-center">
-                    <div className="p-3 rounded-xl bg-gray-50 dark:bg-gray-750 border border-gray-200 dark:border-gray-700">
-                      <div className="text-[10px] text-gray-500 dark:text-gray-400 uppercase font-bold tracking-wider">
-                        Ground Temperature
-                      </div>
-                      <div className="text-sm font-bold text-gray-900 dark:text-gray-100 mt-1 flex items-center justify-center gap-1.5 font-mono">
-                        <span>{simResult.before_vs_after.lst.before}°C</span>
-                        <ArrowRight className="w-3.5 h-3.5 text-primary" />
-                        <span className="text-primary font-bold">{simResult.before_vs_after.lst.after}°C</span>
-                      </div>
-                    </div>
-
-                    <div className="p-3 rounded-xl bg-gray-50 dark:bg-gray-750 border border-gray-200 dark:border-gray-700">
-                      <div className="text-[10px] text-gray-500 dark:text-gray-400 uppercase font-bold tracking-wider">
-                        Greenery Index
-                      </div>
-                      <div className="text-sm font-bold text-gray-900 dark:text-gray-100 mt-1 flex items-center justify-center gap-1.5 font-mono">
-                        <span>{simResult.before_vs_after.ndvi.before}</span>
-                        <ArrowRight className="w-3.5 h-3.5 text-primary" />
-                        <span className="text-primary font-bold">{simResult.before_vs_after.ndvi.after}</span>
-                      </div>
-                    </div>
-
-                    <div className="p-3 rounded-xl bg-gray-50 dark:bg-gray-750 border border-gray-200 dark:border-gray-700">
-                      <div className="text-[10px] text-gray-500 dark:text-gray-400 uppercase font-bold tracking-wider">
-                        Heat Risk Level
-                      </div>
-                      <div className="text-sm font-bold text-gray-900 dark:text-gray-100 mt-1 flex items-center justify-center gap-1.5">
-                        <span>{simResult.before_vs_after.heat_risk.before}</span>
-                        <ArrowRight className="w-3.5 h-3.5 text-primary" />
-                        <span className="text-primary font-bold">{simResult.before_vs_after.heat_risk.after}</span>
-                      </div>
-                    </div>
+                  <div>
+                    <dt className="text-xs">Green cover</dt>
+                    <dd className="mt-1 font-semibold text-gray-900 dark:text-white">{outcome.green_cover_percent.before}% to {outcome.green_cover_percent.after}%</dd>
                   </div>
-                </motion.div>
+                  <div>
+                    <dt className="text-xs">Heat risk, before and after</dt>
+                    <dd className="mt-1 flex flex-wrap gap-1.5">
+                      <RiskTag level={outcome.heat_risk.before} suffix="" />
+                      <RiskTag level={outcome.heat_risk.after} suffix="" />
+                    </dd>
+                  </div>
+                </dl>
+              </Panel>
 
-                {/* Multi-Scenario Comparative Evaluation Suite */}
-                {simResult.scenarios && simResult.scenarios.length > 0 && (
-                  <div className="card card-border card-shadow p-5 space-y-3">
-                    <div className="flex items-center justify-between pb-2 border-b border-gray-200 dark:border-gray-700">
-                      <span className="text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider">
-                        Compare City Planning Scenarios
+              <Panel title="Where the cooling comes from">
+                <ul className="space-y-3">
+                  {parts.map(([label, value]) => (
+                    <li key={label} className="grid grid-cols-[8.5rem_1fr_4rem] items-center gap-3 text-[13px]">
+                      <span className="text-gray-700 dark:text-gray-200">{label}</span>
+                      <span className="h-2 rounded-full bg-gray-100 dark:bg-gray-750">
+                        <span className="block h-full rounded-full bg-heat-low" style={{ width: `${(value / largest) * 100}%` }} />
                       </span>
-                      <span className="text-[10px] font-mono text-gray-400">4 Action Plans</span>
-                    </div>
+                      <span className="text-right font-semibold text-gray-900 dark:text-white">{value.toFixed(2)}°C</span>
+                    </li>
+                  ))}
+                </ul>
+              </Panel>
 
-                    <div className="space-y-2">
-                      {simResult.scenarios.map((sc) => (
-                        <div
-                          key={sc.id}
-                          className={`flex items-center justify-between p-3 rounded-xl text-xs border transition-colors ${
-                            sc.id === 'scenario_custom'
-                              ? 'bg-primary/10 border-primary/30 font-semibold text-primary'
-                              : 'bg-gray-50 dark:bg-gray-750 border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300'
-                          }`}
-                        >
-                          <div className="space-y-0.5">
-                            <div className="font-bold flex items-center gap-1.5">
-                              {sc.name}
-                              {sc.id === 'scenario_custom' && (
-                                <span className="px-1.5 py-0.2 rounded text-[9px] bg-primary text-white font-mono">
-                                  CURRENT
-                                </span>
-                              )}
-                            </div>
-                            <div className="text-[10px] text-gray-500 dark:text-gray-400">{sc.description}</div>
-                          </div>
-                          <div className="text-right font-mono shrink-0 ml-3">
-                            <span className="text-primary font-bold block text-sm">
-                              -{sc.total_reduction_c}°C
-                            </span>
-                            <span className="text-[10px] text-gray-400">
-                              Risk: {sc.heat_risk_after}
-                            </span>
-                          </div>
+              {!!result.scenarios?.length && (
+                <Panel title="Against standard scenarios">
+                  <ul className="divide-y divide-border">
+                    {result.scenarios.map((sc) => (
+                      <li key={sc.id} className="flex items-center justify-between gap-4 py-3">
+                        <div className="min-w-0">
+                          <p className="font-semibold text-gray-900 dark:text-white">{sc.name}</p>
+                          <p className="text-xs">{sc.description}</p>
                         </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
+                        <div className="shrink-0 text-right">
+                          <p className="display text-base text-gray-900 dark:text-white">{sc.total_reduction_c}°C cooler</p>
+                          <RiskTag level={sc.heat_risk_after} />
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </Panel>
+              )}
 
-                {/* Physics Mechanism Breakdown */}
-                <div className="card card-border card-shadow p-5 space-y-3">
-                  <div className="text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider pb-2 border-b border-gray-200 dark:border-gray-700">
-                    Temperature Drop by Solution Type
-                  </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center text-xs">
-                    <div className="p-3 rounded-xl bg-gray-50 dark:bg-gray-750 border border-gray-200 dark:border-gray-700">
-                      <span className="text-[10px] text-gray-500 dark:text-gray-400 block mb-1">Tree Shade</span>
-                      <span className="text-sm font-mono font-bold text-primary">
-                        -{simResult.cooling_breakdown.from_tree_canopy_deg_c.toFixed(2)}°C
-                      </span>
-                    </div>
-                    <div className="p-3 rounded-xl bg-gray-50 dark:bg-gray-750 border border-gray-200 dark:border-gray-700">
-                      <span className="text-[10px] text-gray-500 dark:text-gray-400 block mb-1">Reflective Roofs</span>
-                      <span className="text-sm font-mono font-bold text-primary">
-                        -{simResult.cooling_breakdown.from_cool_roofs_deg_c.toFixed(2)}°C
-                      </span>
-                    </div>
-                    <div className="p-3 rounded-xl bg-gray-50 dark:bg-gray-750 border border-gray-200 dark:border-gray-700">
-                      <span className="text-[10px] text-gray-500 dark:text-gray-400 block mb-1">Parks & Gardens</span>
-                      <span className="text-sm font-mono font-bold text-primary">
-                        -{simResult.cooling_breakdown.from_parks_deg_c.toFixed(2)}°C
-                      </span>
-                    </div>
-                    <div className="p-3 rounded-xl bg-gray-50 dark:bg-gray-750 border border-gray-200 dark:border-gray-700">
-                      <span className="text-[10px] text-gray-500 dark:text-gray-400 block mb-1">Ponds & Water</span>
-                      <span className="text-sm font-mono font-bold text-primary">
-                        -{simResult.cooling_breakdown.from_water_deg_c.toFixed(2)}°C
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              </>
-            ) : null}
-          </div>
+              {result.scientific_disclaimer && (
+                <p className="max-w-[75ch] text-xs text-gray-500 dark:text-gray-400">
+                  {result.scientific_disclaimer.model_notice} {result.scientific_disclaimer.limitations}
+                </p>
+              )}
+            </div>
+          )}
         </div>
       </div>
-    </div>
+    </Page>
   );
 }

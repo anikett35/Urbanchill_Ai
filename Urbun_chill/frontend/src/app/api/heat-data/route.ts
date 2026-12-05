@@ -8,7 +8,7 @@ export async function GET() {
       { lat: 34.0522, lng: -118.2437, temperature: 35 },
     ];
     return NextResponse.json(data);
-  } catch (error) {
+  } catch {
     return NextResponse.json({ error: 'Failed to fetch heat data' }, { status: 500 });
   }
 }

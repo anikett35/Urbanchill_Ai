@@ -81,7 +81,9 @@ export type AnalyzeResult = {
     level: string;
     factors: { source: string; name: string; status: string; points: number; details: string }[];
   };
-  dataProvenance?: Record<string, any>;
+  dataProvenance?: Record<string, unknown>;
+  probabilities?: Record<string, number>;
+  primaryRiskFactors?: string[];
   recommendations: string[];
   topHeatZones: { name: string; temp: number; risk: HeatRisk; ndvi?: number }[];
   weeklyForecast: { day: string; maxTemp: number; minTemp: number }[];

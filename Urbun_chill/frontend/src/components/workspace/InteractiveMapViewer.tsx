@@ -1,30 +1,24 @@
 'use client';
 
 import { useEffect, useRef, useState, useMemo, useCallback } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
 import {
-  Compass,
-  Maximize2,
-  ZoomIn,
-  ZoomOut,
-  MapPin,
-  X,
-  Thermometer,
-  Leaf,
   Building,
-  AlertTriangle,
-  Flame,
-  Globe2,
-  Layers,
-  Sparkles,
-  Droplets,
-  Rotate3d,
-  MessageCircle,
-  ShieldAlert,
   ChevronDown,
   ChevronUp,
-  RefreshCw,
   Clock,
+  Compass,
+  Globe2,
+  Layers,
+  MapPin,
+  Maximize2,
+  MessageSquare,
+  Minus,
+  Plus,
+  RefreshCw,
+  Rotate3d,
+  Route,
+  TriangleAlert,
+  X,
 } from 'lucide-react';
 
 import mapboxgl from 'mapbox-gl';
@@ -42,6 +36,8 @@ import {
 } from '@/lib/apiClient';
 import HeatAlertBroadcastModal from '@/components/workspace/HeatAlertBroadcastModal';
 import AirQualityLayer from '@/components/workspace/AirQualityLayer';
+import { RISK_COLOR, RiskTag } from '@/components/ui/kit';
+import { useTheme } from '@/lib/themeContext';
 
 interface InteractiveMapViewerProps {
   city: CityResult;
@@ -71,29 +67,6 @@ interface SectorProperties {
   data_quality_score?: number;
 }
 
-const RISK_THEME: Record<HeatRisk, { badge: string; border: string; color: string }> = {
-  Low: {
-    badge: 'bg-emerald-500/10 text-emerald-500 border-emerald-500/20',
-    border: 'border-emerald-500',
-    color: '#10b981',  // emerald-500
-  },
-  Moderate: {
-    badge: 'bg-amber-500/10 text-amber-500 border-amber-500/20',
-    border: 'border-amber-500',
-    color: '#f59e0b',  // amber-500
-  },
-  High: {
-    badge: 'bg-orange-500/10 text-orange-500 border-orange-500/20',
-    border: 'border-orange-500',
-    color: '#f97316',  // orange-500
-  },
-  Critical: {
-    badge: 'bg-red-500/10 text-red-500 border-red-500/20',
-    border: 'border-red-500',
-    color: '#ef4444',  // red-500
-  },
-};
-
 // Public Mapbox GL token loaded exclusively via NEXT_PUBLIC_MAPBOX_TOKEN environment variable.
 const MAPBOX_TOKEN = process.env.NEXT_PUBLIC_MAPBOX_TOKEN || '';
 
@@ -111,7 +84,9 @@ export default function InteractiveMapViewer({
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<mapboxgl.Map | null>(null);
 
-  const [mapStyle, setMapStyle] = useState<'satellite' | 'dark'>('satellite');
+  const { mode } = useTheme();
+  const [mapStyle, setMapStyle] = useState<'streets' | 'satellite'>('streets');
+  const [liveFailed, setLiveFailed] = useState(false);
   const [activeSector, setActiveSector] = useState<SectorProperties | null>(null);
   const [isMapLoaded, setIsMapLoaded] = useState(false);
   const [pitch3D, setPitch3D] = useState(50);
@@ -194,6 +169,7 @@ export default function InteractiveMapViewer({
   // Real-time live GIS fetcher connected to backend reanalysis
   const refreshLiveGIS = useCallback(async () => {
     setIsLiveRefreshing(true);
+    setLiveFailed(false);
     try {
       let url = `${API_BASE}/layers/${encodeURIComponent(city.name)}/all?lat=${city.lat}&lon=${city.lon}`;
       if (
@@ -205,7 +181,8 @@ export default function InteractiveMapViewer({
         url += `&min_lat=${city.bbox[0]}&max_lat=${city.bbox[1]}&min_lon=${city.bbox[2]}&max_lon=${city.bbox[3]}`;
       }
       const res = await fetch(url);
-      if (res.ok) {
+      if (!res.ok) throw new Error(`Layer request failed (${res.status})`);
+      {
         const data = await res.json();
         if (data.geojson && Array.isArray(data.geojson.features)) {
           setRawLiveGeoJSON(data.geojson);
@@ -215,7 +192,8 @@ export default function InteractiveMapViewer({
         }
       }
     } catch (err) {
-      // Fallback to dynamic math computation
+      console.error('Map layers error:', err);
+      setLiveFailed(true);
     } finally {
       setIsLiveRefreshing(false);
     }
@@ -225,120 +203,15 @@ export default function InteractiveMapViewer({
     refreshLiveGIS();
   }, [refreshLiveGIS]);
 
-  // Generate GeoJSON thermal grid dynamically covering 100% of the selected area or coordinates
-  const geojsonData = useMemo(() => {
-    const features: GeoJSON.Feature<GeoJSON.Polygon, SectorProperties>[] = [];
-    const gridSize = 5;
-    const hasBbox = Boolean(
-      city.bbox &&
-      city.bbox.length === 4 &&
-      city.bbox[1] > city.bbox[0] &&
-      city.bbox[3] > city.bbox[2]
-    );
-
-    const latSpan = hasBbox ? (city.bbox![1] - city.bbox![0]) : 0.08;
-    const lonSpan = hasBbox ? (city.bbox![3] - city.bbox![2]) : 0.08;
-    const minLat = hasBbox ? city.bbox![0] : city.lat - latSpan / 2;
-    const minLon = hasBbox ? city.bbox![2] : city.lon - lonSpan / 2;
-    const latStep = latSpan / gridSize;
-    const lonStep = lonSpan / gridSize;
-
-    // Derived from latitude envelope if backend layers are still loading
-    const latAbs = Math.abs(city.lat);
-    const baseLST = Number((38.0 - (latAbs > 25 ? (latAbs - 25) * 0.40 : 0.0)).toFixed(1));
-    const baseNDVI = Number(Math.max(0.12, Math.min(0.45, 0.28 - (latAbs < 25 ? 0.05 : 0.0))).toFixed(2));
-
-    for (let r = 0; r < gridSize; r++) {
-      for (let c = 0; c < gridSize; c++) {
-        const cellMinLat = minLat + r * latStep;
-        const cellMaxLat = minLat + (r + 1) * latStep;
-        const cellMinLon = minLon + c * lonStep;
-        const cellMaxLon = minLon + (c + 1) * lonStep;
-        const cLat = (cellMinLat + cellMaxLat) / 2;
-        const cLon = (cellMinLon + cellMaxLon) / 2;
-
-        const rNorm = (r - (gridSize - 1) / 2) / ((gridSize - 1) / 2 || 1);
-        const cNorm = (c - (gridSize - 1) / 2) / ((gridSize - 1) / 2 || 1);
-        const dist = Math.sqrt(rNorm * rNorm + cNorm * cNorm) / 1.414;
-        // Realistic microclimate spread: vegetative/topographic perimeter is cool; concrete core is hot
-        const tempVariation = (0.45 - dist) * 7.5 + Math.sin(r * 2.2) * 1.4;
-        const calcLST = Number((baseLST + tempVariation).toFixed(1));
-        const calcNDVI = Number(Math.max(0.06, Math.min(0.80, baseNDVI + dist * 0.22 - (1.0 - dist) * 0.08 + Math.cos(c * 1.9) * 0.05)).toFixed(2));
-        const bDensity = Number(Math.max(0.08, Math.min(0.92, 0.85 - dist * 0.55 + Math.sin(r * 1.7) * 0.05)).toFixed(2));
-        const gCover = Number(Math.max(0.05, Math.min(0.75, calcNDVI * 0.85)).toFixed(2));
-        const popDensity = Math.round(Math.max(1200, Math.min(26000, 22000 * (1.0 - dist))));
-
-        let risk: HeatRisk = 'Low';
-        if (calcLST >= 41.5) risk = 'Critical';
-        else if (calcLST >= 37.0) risk = 'High';
-        else if (calcLST >= 33.5) risk = 'Moderate';
-
-        const sectorNames = [
-          'Urban Core & Transit Terminal',
-          'Industrial Manufacturing Zone',
-          'Commercial Business District',
-          'High-Density Residential Sector',
-          'Mixed Commercial Corridor',
-          'Low-Albedo Asphalt District',
-          'Suburban Residential West',
-          'Ecological Buffer & Parklands',
-          'Waterfront Riparian Corridor',
-        ];
-        const nameIdx = Math.abs(r * 3 + c) % sectorNames.length;
-        const sectorName = `${city.name} ${sectorNames[nameIdx]}`;
-
-        const polygonCoords = [
-          [
-            [cellMinLon, cellMinLat],
-            [cellMaxLon, cellMinLat],
-            [cellMaxLon, cellMaxLat],
-            [cellMinLon, cellMaxLat],
-            [cellMinLon, cellMinLat],
-          ],
-        ];
-
-        features.push({
-          type: 'Feature',
-          properties: {
-            id: `sector_${r}_${c}`,
-            name: sectorName,
-            category: r === 2 && c === 2 ? 'Commercial Core' : (r === 0 || r === 4 || c === 0 || c === 4) ? 'Suburban Fringe' : 'Mixed Urban Mass',
-            lst: calcLST,
-            ndvi: calcNDVI,
-            building_density: bDensity,
-            green_cover: gCover,
-            population_density: popDensity,
-            heat_risk: risk,
-            lat: Number(cLat.toFixed(4)),
-            lon: Number(cLon.toFixed(4)),
-            primary_factors: [
-              calcLST >= 38 ? `Elevated Land Surface Temperature (${calcLST}°C)` : 'Stable thermal readings',
-              calcNDVI < 0.2 ? `Deficit in canopy cover (NDVI: ${calcNDVI})` : 'Adequate vegetation buffer',
-              bDensity > 0.65 ? `High impervious built mass (${Math.round(bDensity * 100)}%)` : 'Moderate permeable setbacks',
-            ],
-          },
-          geometry: {
-            type: 'Polygon',
-            coordinates: polygonCoords,
-          },
-        });
-      }
-    }
-
-    return {
-      type: 'FeatureCollection' as const,
-      features,
-    };
-  }, [city.lat, city.lon, city.name, city.bbox]);
-
   // Instantly apply yearDelta (2018-2026 animation) in memory with 60fps responsiveness
   const displayedGeoJSON = useMemo(() => {
-    const baseSource = rawLiveGeoJSON || geojsonData;
+    const baseSource: GeoJSON.FeatureCollection<GeoJSON.Polygon, SectorProperties> =
+      rawLiveGeoJSON ?? { type: 'FeatureCollection', features: [] };
     if (!baseSource || !Array.isArray(baseSource.features)) return baseSource;
 
     let minLST = Infinity;
     let maxLST = -Infinity;
-    baseSource.features.forEach((f: any) => {
+    baseSource.features.forEach((f: any) => { // eslint-disable-line @typescript-eslint/no-explicit-any
       const val = Number(f.properties.lst ?? 30.0);
       if (val < minLST) minLST = val;
       if (val > maxLST) maxLST = val;
@@ -346,7 +219,7 @@ export default function InteractiveMapViewer({
 
     const lstRange = maxLST - minLST > 1.2 ? maxLST - minLST : 6.0;
 
-    const features = baseSource.features.map((f: any) => {
+    const features = baseSource.features.map((f: any) => { // eslint-disable-line @typescript-eslint/no-explicit-any
       const origLST = Number(f.properties.lst ?? 30.0);
       const adjLST = Number((origLST + yearDelta).toFixed(1));
 
@@ -388,7 +261,7 @@ export default function InteractiveMapViewer({
       type: 'FeatureCollection' as const,
       features,
     };
-  }, [rawLiveGeoJSON, geojsonData, yearDelta, ndviDelta, bDensDelta]);
+  }, [rawLiveGeoJSON, yearDelta, ndviDelta, bDensDelta]);
 
   const { minTemp, maxTemp } = useMemo(() => {
     if (!displayedGeoJSON?.features || displayedGeoJSON.features.length === 0) {
@@ -396,7 +269,7 @@ export default function InteractiveMapViewer({
     }
     let min = 999;
     let max = -999;
-    displayedGeoJSON.features.forEach((f: any) => {
+    displayedGeoJSON.features.forEach((f: any) => { // eslint-disable-line @typescript-eslint/no-explicit-any
       const t = f.properties.lst;
       if (t < min) min = t;
       if (t > max) max = t;
@@ -408,7 +281,7 @@ export default function InteractiveMapViewer({
   useEffect(() => {
     if (activeSector && displayedGeoJSON?.features) {
       const updated = displayedGeoJSON.features.find(
-        (f: any) => f.properties.id === activeSector.id
+        (f: any) => f.properties.id === activeSector.id // eslint-disable-line @typescript-eslint/no-explicit-any
       );
       if (updated) {
         setActiveSector(updated.properties);
@@ -425,7 +298,9 @@ export default function InteractiveMapViewer({
     const styleUri =
       mapStyle === 'satellite'
         ? 'mapbox://styles/mapbox/satellite-streets-v12'
-        : 'mapbox://styles/mapbox/dark-v11';
+        : mode === 'dark'
+        ? 'mapbox://styles/mapbox/dark-v11'
+        : 'mapbox://styles/mapbox/light-v11';
 
     const map = new mapboxgl.Map({
       container: mapContainerRef.current,
@@ -463,78 +338,10 @@ export default function InteractiveMapViewer({
       }
 
       // Add GeoJSON Thermal Sectors Source
-      const initialData = displayedGeoJSON || geojsonData;
+      const initialData = displayedGeoJSON;
       map.addSource('thermal-sectors', {
         type: 'geojson',
         data: initialData,
-      });
-
-      // Add Points GeoJSON Source for Continuous Smooth GPU Heatmap
-      const initialPoints = {
-        type: 'FeatureCollection' as const,
-        features: (initialData?.features || []).map((f: any) => ({
-          type: 'Feature' as const,
-          properties: {
-            id: f.properties.id,
-            lst: f.properties.lst,
-            heat_intensity: f.properties.heat_intensity ?? 0.5,
-          },
-          geometry: {
-            type: 'Point' as const,
-            coordinates: [f.properties.lon, f.properties.lat],
-          },
-        })),
-      };
-      map.addSource('thermal-points', {
-        type: 'geojson',
-        data: initialPoints,
-      });
-
-      // Layer 0: Continuous GPU Thermal Heatmap (Organic liquid microclimate field - NO harsh boxy seams)
-      const baseHeatmapOpacity = activeLayers['lst'] ? ((layerOpacities['lst'] ?? 80) / 100) * 0.75 : 0;
-      map.addLayer({
-        id: 'thermal-heatmap-layer',
-        type: 'heatmap',
-        source: 'thermal-points',
-        paint: {
-          'heatmap-weight': [
-            'interpolate',
-            ['linear'],
-            ['get', 'heat_intensity'],
-            0.0, 0.20,
-            0.5, 0.60,
-            1.0, 1.0,
-          ],
-          'heatmap-intensity': [
-            'interpolate',
-            ['linear'],
-            ['zoom'],
-            9, 0.6,
-            12, 1.2,
-            15, 1.8,
-          ],
-          'heatmap-color': [
-            'interpolate',
-            ['linear'],
-            ['heatmap-density'],
-            0.0, 'rgba(6, 182, 212, 0)',
-            0.15, 'rgba(6, 182, 212, 0.35)',   // Cool Cyan
-            0.35, 'rgba(16, 185, 129, 0.55)',  // Emerald Green
-            0.55, 'rgba(132, 204, 22, 0.65)',  // Lime Green
-            0.72, 'rgba(245, 158, 11, 0.78)',  // Golden Amber
-            0.88, 'rgba(234, 88, 12, 0.88)',   // Warm Orange
-            1.0, 'rgba(220, 38, 38, 0.95)',    // Crimson Red
-          ],
-          'heatmap-radius': [
-            'interpolate',
-            ['linear'],
-            ['zoom'],
-            9, 50,
-            12, 110,
-            15, 200,
-          ],
-          'heatmap-opacity': baseHeatmapOpacity,
-        },
       });
 
       // Layer 1: Ground Surface Heat (LST) Soft Ambient Wash (Subtle, never opaque cardboard tiles)
@@ -547,14 +354,13 @@ export default function InteractiveMapViewer({
             'interpolate',
             ['linear'],
             ['get', 'heat_intensity'],
-            0.0, '#06b6d4',
-            0.22, '#10b981',
-            0.45, '#84cc16',
-            0.65, '#f59e0b',
-            0.82, '#ea580c',
-            1.0, '#dc2626',
+            0.0, '#2e86ab',
+            0.25, '#6fa88a',
+            0.5, '#d9a21b',
+            0.74, '#e0621f',
+            1.0, '#b4232f',
           ],
-          'fill-opacity': 0.12,
+          'fill-opacity': activeLayers['lst'] ? 0.5 : 0,
         },
       });
 
@@ -607,8 +413,8 @@ export default function InteractiveMapViewer({
           'fill-color': [
             'match',
             ['get', 'heat_risk'],
-            'Critical', '#ef4444',
-            'High', '#f97316',
+            'Critical', '#b4232f',
+            'High', '#e0621f',
             'rgba(0,0,0,0)',
           ],
           'fill-opacity': activeLayers['heat_risk']
@@ -630,8 +436,8 @@ export default function InteractiveMapViewer({
         source: 'thermal-sectors',
         paint: {
           'line-color': '#ffffff',
-          'line-width': 0.6,
-          'line-opacity': 0.08,
+          'line-width': 1,
+          'line-opacity': 0.7,
         },
       });
 
@@ -642,9 +448,9 @@ export default function InteractiveMapViewer({
         source: 'thermal-sectors',
         filter: ['==', 'id', ''],
         paint: {
-          'line-color': '#38bdf8',
-          'line-width': 2.2,
-          'line-opacity': 0.95,
+          'line-color': '#0f252b',
+          'line-width': 3,
+          'line-opacity': 1,
         },
       });
 
@@ -779,7 +585,7 @@ export default function InteractiveMapViewer({
       mapRef.current = null;
       setIsMapLoaded(false);
     };
-  }, [mapStyle]); // re-init when basemap style changes
+  }, [mapStyle, mode]); // re-init when the basemap or theme changes
 
   // Update center or fitBounds when city changes
   useEffect(() => {
@@ -822,24 +628,6 @@ export default function InteractiveMapViewer({
     if (source && displayedGeoJSON) {
       source.setData(displayedGeoJSON);
     }
-    const pointsSource = mapRef.current.getSource('thermal-points') as mapboxgl.GeoJSONSource;
-    if (pointsSource && displayedGeoJSON) {
-      pointsSource.setData({
-        type: 'FeatureCollection' as const,
-        features: (displayedGeoJSON.features || []).map((f: any) => ({
-          type: 'Feature' as const,
-          properties: {
-            id: f.properties.id,
-            lst: f.properties.lst,
-            heat_intensity: f.properties.heat_intensity ?? 0.5,
-          },
-          geometry: {
-            type: 'Point' as const,
-            coordinates: [f.properties.lon, f.properties.lat],
-          },
-        })),
-      });
-    }
   }, [displayedGeoJSON, isMapLoaded]);
 
   // Highlight active selected sector outline dynamically
@@ -860,19 +648,12 @@ export default function InteractiveMapViewer({
     if (!mapRef.current || !isMapLoaded) return;
     const map = mapRef.current;
 
-    // 0. Continuous GPU Heatmap
-    const baseLstOpacity = activeLayers['lst'] ? ((layerOpacities['lst'] ?? 80) / 100) * 0.75 : 0;
-    const heatmapOpacity = vizPreset === 'roads' ? 0.20 : (vizPreset === 'buildings' ? 0.35 : baseLstOpacity);
-    if (map.getLayer('thermal-heatmap-layer')) {
-      map.setPaintProperty('thermal-heatmap-layer', 'heatmap-opacity', heatmapOpacity);
-    }
-
     // 1. Soft Sector Fill (Subtle background wash)
     if (map.getLayer('thermal-sectors-fill')) {
       map.setPaintProperty(
         'thermal-sectors-fill',
         'fill-opacity',
-        activeLayers['lst'] ? (vizPreset === 'roads' ? 0.05 : 0.14) : 0
+        activeLayers['lst'] ? (vizPreset === 'roads' ? 0.1 : vizPreset === 'buildings' ? 0.25 : 0.5) : 0
       );
     }
 
@@ -948,49 +729,19 @@ export default function InteractiveMapViewer({
     const transit = features.reduce((max, f) => (f.properties.building_density > max.properties.building_density ? f : max), features[0]);
 
     const beaconList = [
-      {
-        feature: coolest,
-        label: 'Eco Refuge',
-        isHot: false,
-        pulseBg: 'bg-emerald-500/40',
-        dotBg: 'bg-emerald-400',
-        textAccent: 'text-emerald-400',
-        border: 'border-emerald-500/40',
-      },
-      {
-        feature: hottest,
-        label: 'Thermal Core',
-        isHot: true,
-        pulseBg: 'bg-red-500/40',
-        dotBg: 'bg-red-500',
-        textAccent: 'text-red-400',
-        border: 'border-red-500/40',
-      },
+      { feature: coolest, label: 'Coolest', dotBg: 'bg-heat-low' },
+      { feature: hottest, label: 'Hottest', dotBg: 'bg-heat-critical' },
       ...(transit.properties.id !== hottest.properties.id && transit.properties.id !== coolest.properties.id
-        ? [{
-            feature: transit,
-            label: 'Transit Corridor',
-            isHot: false,
-            pulseBg: 'bg-amber-500/40',
-            dotBg: 'bg-amber-400',
-            textAccent: 'text-amber-400',
-            border: 'border-amber-500/40',
-          }]
+        ? [{ feature: transit, label: 'Most built-up', dotBg: 'bg-heat-moderate' }]
         : []),
     ];
 
-    beaconList.forEach(({ feature, label, pulseBg, dotBg, textAccent, border }) => {
+    beaconList.forEach(({ feature, label, dotBg }) => {
       const el = document.createElement('div');
-      el.className = 'group relative flex flex-col items-center cursor-pointer transition-transform hover:scale-110 select-none';
+      el.className = 'flex flex-col items-center cursor-pointer select-none';
       el.innerHTML = `
-        <div class="relative flex items-center justify-center">
-          <span class="absolute w-7 h-7 rounded-full ${pulseBg} animate-ping"></span>
-          <span class="relative w-3.5 h-3.5 rounded-full ${dotBg} border-2 border-white shadow-lg"></span>
-        </div>
-        <div class="mt-1 px-2.5 py-0.5 rounded-full bg-slate-950/90 text-white border ${border} shadow-2xl backdrop-blur-md text-[10px] flex items-center gap-1.5 whitespace-nowrap">
-          <span class="font-mono font-bold ${textAccent}">${feature.properties.lst}°C</span>
-          <span class="text-[8.5px] uppercase tracking-wider text-gray-400">${label}</span>
-        </div>
+        <span class="h-3.5 w-3.5 rounded-full ${dotBg} border-2 border-white shadow-lg"></span>
+        <span class="mt-1 whitespace-nowrap rounded-md bg-gray-950 px-2 py-0.5 text-xs text-white shadow-lg"><strong>${feature.properties.lst}°C</strong> ${label}</span>
       `;
 
       el.addEventListener('click', (e) => {
@@ -1041,7 +792,7 @@ export default function InteractiveMapViewer({
         duration: 1400,
       });
     } else if (preset === 'roads') {
-      setMapStyle('dark');
+      setMapStyle('streets');
       setPitch3D(35);
       map.easeTo({
         center: [city.lon, city.lat],
@@ -1101,408 +852,182 @@ export default function InteractiveMapViewer({
     }
   };
 
+  const floating = 'panel pointer-events-auto shadow-lg';
+  const VIEW_MODES: { id: VizPreset; label: string; icon: typeof MapPin }[] = [
+    { id: 'canopy', label: 'Surface', icon: Layers },
+    { id: 'buildings', label: 'Buildings', icon: Building },
+    { id: 'roads', label: 'Roads', icon: Route },
+    { id: 'dual_sensors', label: 'Extremes', icon: MapPin },
+  ];
+  const legends = [
+    activeLayers['lst'] && rawLiveGeoJSON && { id: 'lst', label: 'Ground heat', ramp: 'heat-ramp', from: `${minTemp}°C`, to: `${maxTemp}°C` },
+    activeLayers['ndvi'] && { id: 'ndvi', label: 'Greenery index', ramp: 'bg-gradient-to-r from-lime-200 to-emerald-800', from: 'Sparse', to: 'Dense' },
+    activeLayers['land_use'] && { id: 'land_use', label: 'Built-up density', ramp: 'bg-gradient-to-r from-slate-300 to-indigo-700', from: 'Low', to: 'High' },
+  ].filter(Boolean) as { id: string; label: string; ramp: string; from: string; to: string }[];
+  const sectorCount = displayedGeoJSON.features.length;
+
   return (
-    <div
-      className="relative w-full h-full flex-1 min-w-0 overflow-hidden bg-gray-950"
-      aria-label="Real Mapbox Digital Twin Map Viewport"
-    >
-      {/* Real Mapbox GL JS Container */}
-      <div ref={mapContainerRef} className="absolute inset-0 w-full h-full" />
+    <div className="relative h-full w-full min-w-0 flex-1 overflow-hidden bg-gray-100 dark:bg-gray-950" aria-label="City heat map">
+      <div ref={mapContainerRef} className="absolute inset-0 h-full w-full" />
 
-      {/* Unified Glass Top HUD Header (100% Non-Overlapping & Responsive) */}
-      <header className="absolute top-3 inset-x-3 z-20 pointer-events-auto flex items-center justify-between gap-3 select-none">
-        {/* Left: City Digital Twin Badge & Telemetry */}
-        <div className="flex items-center gap-2 bg-gray-950/80 dark:bg-white/8 backdrop-blur-xl border border-white/12 dark:border-white/15 rounded-2xl px-3 py-1.5 shadow-2xl text-gray-200">
-          <div className="flex items-center gap-2">
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse shadow-sm shadow-emerald-500/50" />
-            <span className="text-xs font-bold text-white tracking-wide uppercase">
-              {city.name}
-            </span>
-            {onToggleTimeSlider ? (
+      <div className="pointer-events-none absolute inset-x-3 top-3 z-20 flex flex-wrap items-start justify-between gap-2">
+        <div className={`${floating} flex items-center gap-4 py-1.5 pl-4 pr-1.5`}>
+          {liveMetadata?.ambient_temp !== undefined && (
+            <p className="text-xs">Air <strong className="display ml-1 text-base text-gray-900 dark:text-white">{liveMetadata.ambient_temp}°C</strong></p>
+          )}
+          {liveMetadata?.skin_temp !== undefined && (
+            <p className="text-xs">Surface <strong className="display ml-1 text-base text-gray-900 dark:text-white">{liveMetadata.skin_temp}°C</strong></p>
+          )}
+          {liveMetadata?.ambient_temp === undefined && <p className="text-xs">{isLiveRefreshing ? 'Loading readings' : 'No readings'}</p>}
+          <button onClick={refreshLiveGIS} disabled={isLiveRefreshing} className="btn btn-ghost btn-icon h-8 w-8" aria-label="Refresh readings" title="Refresh readings">
+            <RefreshCw className={`h-4 w-4 ${isLiveRefreshing ? 'animate-spin' : ''}`} />
+          </button>
+        </div>
+
+        <div className="flex flex-wrap justify-end gap-2">
+          <div className={`${floating} flex gap-0.5 p-1`} role="group" aria-label="Map view">
+            {VIEW_MODES.map(({ id, label, icon: Icon }) => (
               <button
-                onClick={onToggleTimeSlider}
-                className="px-2 py-0.5 rounded-md text-[10px] font-mono bg-white/10 hover:bg-primary/20 text-gray-300 hover:text-primary transition-colors cursor-pointer flex items-center gap-1"
-                title="Toggle Historical Trends timeline"
+                key={id}
+                onClick={() => handleSelectPreset(id)}
+                aria-pressed={vizPreset === id}
+                title={label}
+                className={`btn h-8 px-2.5 ${vizPreset === id ? 'btn-primary' : 'btn-ghost'}`}
               >
-                <Clock className="w-2.5 h-2.5 text-primary" />
-                <span>{selectedYear}</span>
+                <Icon className="h-4 w-4" />
+                <span className="hidden xl:inline">{label}</span>
               </button>
-            ) : (
-              <span className="px-2 py-0.5 rounded-md text-[10px] font-mono bg-white/10 text-gray-300">
-                {selectedYear}
-              </span>
-            )}
+            ))}
           </div>
-
-          <div className="hidden lg:flex items-center gap-2 pl-2 border-l border-white/10 text-[11px] text-gray-400">
-            <span>Air: <strong className="text-emerald-400 font-mono">{liveMetadata?.ambient_temp ?? 25.4}°C</strong></span>
-            <span>Surface: <strong className="text-orange-400 font-mono">{liveMetadata?.skin_temp ?? 28.8}°C</strong></span>
-            <button
-              onClick={refreshLiveGIS}
-              disabled={isLiveRefreshing}
-              className="p-1 rounded-lg hover:bg-white/10 text-gray-400 hover:text-white transition-colors cursor-pointer"
-              title="Refresh live telemetry"
-            >
-              <RefreshCw className={`w-3 h-3 ${isLiveRefreshing ? 'animate-spin text-primary' : ''}`} />
+          <div className={`${floating} flex gap-0.5 p-1`}>
+            <button onClick={() => setMapStyle((v) => (v === 'satellite' ? 'streets' : 'satellite'))} aria-pressed={mapStyle === 'satellite'} className={`btn h-8 px-2.5 ${mapStyle === 'satellite' ? 'btn-primary' : 'btn-ghost'}`} title="Satellite imagery">
+              <Globe2 className="h-4 w-4" />
+              <span className="hidden xl:inline">Satellite</span>
+            </button>
+            <button onClick={() => setIsAlertModalOpen(true)} className="btn btn-ghost h-8 px-2.5" title="Draft heat alert">
+              <MessageSquare className="h-4 w-4" />
+              <span className="hidden xl:inline">Heat alert</span>
             </button>
           </div>
         </div>
-
-        {/* Center: 4 Visualization Mode Presets (Matching user reference) */}
-        <nav className="flex items-center gap-1 p-1 bg-gray-950/80 dark:bg-white/8 backdrop-blur-xl border border-white/12 dark:border-white/15 rounded-2xl shadow-2xl">
-          <button
-            onClick={() => handleSelectPreset('canopy')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium transition-all cursor-pointer whitespace-nowrap ${
-              vizPreset === 'canopy'
-                ? 'bg-primary text-white shadow-md font-semibold shadow-primary/25'
-                : 'text-gray-300 hover:text-white hover:bg-white/10'
-            }`}
-            title="3D Canopy Heat Model & Draped Surface"
-          >
-            <Globe2 className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Canopy</span>
-          </button>
-
-          <button
-            onClick={() => handleSelectPreset('buildings')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium transition-all cursor-pointer whitespace-nowrap ${
-              vizPreset === 'buildings'
-                ? 'bg-amber-500 text-white shadow-md font-semibold shadow-amber-500/25'
-                : 'text-gray-300 hover:text-white hover:bg-white/10'
-            }`}
-            title="3D Building Facade Stratification ('Heat Map Mode')"
-          >
-            <Building className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">3D Buildings</span>
-          </button>
-
-          <button
-            onClick={() => handleSelectPreset('roads')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium transition-all cursor-pointer whitespace-nowrap ${
-              vizPreset === 'roads'
-                ? 'bg-red-500 text-white shadow-md font-semibold shadow-red-500/25'
-                : 'text-gray-300 hover:text-white hover:bg-white/10'
-            }`}
-            title="Arterial Heat Flow & Road Corridors"
-          >
-            <Flame className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Road Corridors</span>
-          </button>
-
-          <button
-            onClick={() => handleSelectPreset('dual_sensors')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium transition-all cursor-pointer whitespace-nowrap ${
-              vizPreset === 'dual_sensors'
-                ? 'bg-emerald-500 text-white shadow-md font-semibold shadow-emerald-500/25'
-                : 'text-gray-300 hover:text-white hover:bg-white/10'
-            }`}
-            title="Dual-Zone Sensor Beacons"
-          >
-            <MapPin className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Sensors</span>
-          </button>
-        </nav>
-
-        {/* Right: Basemap toggle & Alert Broadcast */}
-        <div className="flex items-center gap-1.5 bg-gray-950/80 dark:bg-white/8 backdrop-blur-xl border border-white/12 dark:border-white/15 rounded-2xl p-1 shadow-2xl">
-          <button
-            onClick={() => setMapStyle((s) => (s === 'satellite' ? 'dark' : 'satellite'))}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-gray-200 hover:text-white hover:bg-white/10 transition-all cursor-pointer"
-            title="Toggle Satellite vs Dark Streets basemap"
-          >
-            <Globe2 className="w-3.5 h-3.5 text-primary" />
-            <span className="capitalize">{mapStyle === 'satellite' ? 'Satellite' : 'Dark'}</span>
-          </button>
-
-          <button
-            onClick={() => setIsAlertModalOpen(true)}
-            className="hidden md:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-xs font-medium transition-all cursor-pointer"
-            title="Broadcast Emergency Heat Alert"
-          >
-            <MessageCircle className="w-3.5 h-3.5 text-amber-400" />
-            <span>Alert</span>
-          </button>
-        </div>
-      </header>
-
-      {/* Right-Side Floating Navigation Controls (Cleanly docked below top header) */}
-      <div className="absolute right-3 top-16 flex flex-col gap-1.5 z-20 pointer-events-auto">
-        <button
-          onClick={handleZoomIn}
-          aria-label="Zoom in"
-          title="Zoom in"
-          className="w-8 h-8 rounded-xl bg-gray-950/80 dark:bg-white/8 backdrop-blur-md border border-white/12 dark:border-white/15 flex items-center justify-center text-gray-300 hover:text-white hover:bg-white/15 shadow-lg transition-all cursor-pointer"
-        >
-          <ZoomIn className="w-3.5 h-3.5" />
-        </button>
-
-        <button
-          onClick={handleZoomOut}
-          aria-label="Zoom out"
-          title="Zoom out"
-          className="w-8 h-8 rounded-xl bg-gray-950/80 dark:bg-white/8 backdrop-blur-md border border-white/12 dark:border-white/15 flex items-center justify-center text-gray-300 hover:text-white hover:bg-white/15 shadow-lg transition-all cursor-pointer"
-        >
-          <ZoomOut className="w-3.5 h-3.5" />
-        </button>
-
-        <button
-          onClick={handleToggle3D}
-          aria-label="Toggle 3D Perspective Pitch"
-          title={`3D Tilt Angle (${pitch3D}°)`}
-          className="w-8 h-8 rounded-xl bg-gray-950/80 dark:bg-white/8 backdrop-blur-md border border-white/12 dark:border-white/15 flex items-center justify-center text-gray-300 hover:text-primary hover:bg-white/15 shadow-lg transition-all cursor-pointer"
-        >
-          <Rotate3d className="w-3.5 h-3.5 text-primary" />
-        </button>
-
-        <button
-          onClick={handleResetBearing}
-          aria-label="Reset North"
-          title="Reset North"
-          className="w-8 h-8 rounded-xl bg-gray-950/80 dark:bg-white/8 backdrop-blur-md border border-white/12 dark:border-white/15 flex items-center justify-center text-gray-300 hover:text-white hover:bg-white/15 shadow-lg transition-all cursor-pointer"
-        >
-          <Compass className="w-3.5 h-3.5" />
-        </button>
-
-        <button
-          onClick={handleFitBounds}
-          aria-label="Recenter city view"
-          title="Recenter city view"
-          className="w-8 h-8 rounded-xl bg-gray-950/80 dark:bg-white/8 backdrop-blur-md border border-white/12 dark:border-white/15 flex items-center justify-center text-gray-300 hover:text-white hover:bg-white/15 shadow-lg transition-all cursor-pointer"
-        >
-          <Maximize2 className="w-3.5 h-3.5" />
-        </button>
       </div>
 
-      {/* Dynamic Multi-Layer Legend (Docked cleanly in bottom-right corner) */}
-      {!isLegendCollapsed ? (
-        <div className="absolute bottom-6 right-6 z-20 pointer-events-auto bg-white/92 dark:bg-slate-900/90 backdrop-blur-xl border border-gray-200/80 dark:border-gray-700/80 rounded-2xl p-3 shadow-2xl text-gray-700 dark:text-gray-100 flex flex-col gap-2 select-none w-64 max-w-[90vw] transition-all">
-          <div className="flex items-center justify-between pb-1.5 border-b border-gray-200 dark:border-gray-700/60">
-            <div className="flex items-center gap-1.5 text-xs font-bold text-gray-800 dark:text-gray-200">
-              <Layers className="w-3.5 h-3.5 text-primary" />
-              <span>Map Scale</span>
+      {(liveFailed || (isLiveRefreshing && sectorCount === 0)) && (
+        <div className={`${floating} absolute left-1/2 top-1/2 z-20 flex -translate-x-1/2 -translate-y-1/2 items-center gap-3 whitespace-nowrap px-4 py-3`} role="status">
+          {isLiveRefreshing ? (
+            <>
+              <RefreshCw className="h-4 w-4 animate-spin text-primary" />
+              Loading heat layers
+            </>
+          ) : (
+            <>
+              <TriangleAlert className="h-4 w-4 text-error" />
+              Heat layers did not load.
+              <button onClick={refreshLiveGIS} className="btn btn-secondary h-8">Try again</button>
+            </>
+          )}
+        </div>
+      )}
+
+      <div className={`${floating} absolute right-3 top-[4.25rem] z-20 flex flex-col p-1 max-md:top-28`}>
+        {[
+          { label: 'Zoom in', icon: Plus, onClick: handleZoomIn },
+          { label: 'Zoom out', icon: Minus, onClick: handleZoomOut },
+          { label: pitch3D === 0 ? 'Tilt the map' : 'Flatten the map', icon: Rotate3d, onClick: handleToggle3D },
+          { label: 'Point north', icon: Compass, onClick: handleResetBearing },
+          { label: 'Recentre', icon: Maximize2, onClick: handleFitBounds },
+        ].map(({ label, icon: Icon, onClick }) => (
+          <button key={label} onClick={onClick} aria-label={label} title={label} className="btn btn-ghost btn-icon h-8 w-8">
+            <Icon className="h-4 w-4" />
+          </button>
+        ))}
+      </div>
+
+      {!isTimeSliderActive && (
+        <div className={`${floating} absolute bottom-8 right-3 z-20 w-60 max-w-[70vw] p-3`}>
+          <button onClick={() => setIsLegendCollapsed((v) => !v)} aria-expanded={!isLegendCollapsed} className="flex w-full items-center justify-between text-[13px] font-semibold text-gray-900 dark:text-white">
+            Legend
+            {isLegendCollapsed ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+          </button>
+          {!isLegendCollapsed && (
+            <div className="mt-3 space-y-3">
+              {legends.map((l) => (
+                <div key={l.id}>
+                  <p className="mb-1 text-xs text-gray-700 dark:text-gray-200">{l.label}</p>
+                  <div className={`h-2 rounded-sm ${l.ramp}`} />
+                  <div className="mt-0.5 flex justify-between text-[11px]">
+                    <span>{l.from}</span>
+                    <span>{l.to}</span>
+                  </div>
+                </div>
+              ))}
+              {activeLayers['heat_risk'] && (
+                <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px]">
+                  {(['Low', 'Moderate', 'High', 'Critical'] as const).map((level) => (
+                    <span key={level} className="flex items-center gap-1">
+                      <span className="h-2 w-2 rounded-full" style={{ backgroundColor: RISK_COLOR[level] }} />
+                      {level}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {legends.length === 0 && !activeLayers['heat_risk'] && <p className="text-xs">Turn on a layer in the side menu.</p>}
+              {sectorCount > 0 && <p className="border-t border-border pt-2 text-[11px]">{sectorCount} sectors. Click one for details.</p>}
             </div>
-            <button
-              onClick={() => setIsLegendCollapsed(true)}
-              className="p-1 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-400 hover:text-gray-700 dark:hover:text-white transition-colors cursor-pointer"
-              title="Minimize scale"
-              aria-label="Minimize scale"
-            >
-              <ChevronDown className="w-3.5 h-3.5" />
+          )}
+        </div>
+      )}
+
+      {!isTimeSliderActive && onToggleTimeSlider && (
+        <button onClick={onToggleTimeSlider} className={`${floating} btn btn-secondary absolute bottom-8 left-3 z-20`}>
+          <Clock className="h-4 w-4 text-primary" />
+          Trends 2018 to 2026
+        </button>
+      )}
+
+      {activeSector && (
+        <section aria-label={activeSector.name} className={`${floating} absolute bottom-20 left-3 z-30 max-h-[calc(100%-10rem)] w-80 max-w-[calc(100%-1.5rem)] overflow-y-auto p-4 shadow-2xl`}>
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2 className="text-[15px]">{activeSector.name}</h2>
+              <div className="mt-1.5"><RiskTag level={activeSector.heat_risk} suffix={selectedYear < 2026 ? ' risk, modelled' : ' risk'} /></div>
+            </div>
+            <button onClick={() => setActiveSector(null)} className="btn btn-ghost btn-icon h-8 w-8" aria-label="Close sector details">
+              <X className="h-4 w-4" />
             </button>
           </div>
-
-          {/* Ground Surface Heat Legend */}
-          {activeLayers['lst'] && (
-            <div className="space-y-1">
-              <div className="flex justify-between items-center text-[10px] font-semibold text-gray-600 dark:text-gray-300">
-                <span className="flex items-center gap-1.5">
-                  <Thermometer className="w-3 h-3 text-red-400" />
-                  <span>Surface Heat</span>
-                </span>
-                <span className="text-primary font-mono text-[10px]">{minTemp}°C to {maxTemp}°C</span>
+          <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3">
+            {[
+              ['Ground heat', `${activeSector.lst}°C`],
+              ['Greenery index', activeSector.ndvi],
+              ['Building cover', `${Math.round(activeSector.building_density * 100)}%`],
+              ['Heat hazard', activeSector.heat_hazard_index === undefined ? 'n/a' : `${Math.round(activeSector.heat_hazard_index * 100)}%`],
+              ['Population exposure', activeSector.vulnerability_index === undefined ? 'n/a' : `${Math.round(activeSector.vulnerability_index * 100)}%`],
+              ['Data quality', activeSector.data_quality_score === undefined ? 'n/a' : `${activeSector.data_quality_score} of 100`],
+            ].map(([label, value]) => (
+              <div key={label}>
+                <dt className="text-xs">{label}</dt>
+                <dd className="display text-lg text-gray-900 dark:text-white">{value}</dd>
               </div>
-              <div className="w-full h-2 rounded-full bg-gradient-to-r from-cyan-400 via-emerald-400 via-amber-400 via-orange-500 to-red-500 shadow-inner" />
-              <div className="flex justify-between text-[8px] text-gray-500 dark:text-gray-400 font-medium">
-                <span>Cooler (Cyan/Green)</span>
-                <span>Moderate (Amber)</span>
-                <span>Extreme (Red)</span>
-              </div>
-            </div>
-          )}
-
-          {/* Greenery & Trees Legend */}
-          {activeLayers['ndvi'] && (
-            <div className={`space-y-1 ${activeLayers['lst'] ? 'border-t border-gray-200 dark:border-gray-700/60 pt-1.5' : ''}`}>
-              <div className="flex justify-between items-center text-[10px] font-semibold text-gray-600 dark:text-gray-300">
-                <span className="flex items-center gap-1.5">
-                  <Leaf className="w-3 h-3 text-emerald-400" />
-                  <span>Greenery (NDVI)</span>
-                </span>
-                <span className="text-emerald-400 font-mono text-[10px]">0.06 to 0.80</span>
-              </div>
-              <div className="w-full h-2 rounded-full bg-gradient-to-r from-lime-200 via-emerald-500 to-emerald-900 shadow-inner" />
-              <div className="flex justify-between text-[8px] text-gray-500 dark:text-gray-400 font-medium">
-                <span>Sparse</span>
-                <span>Moderate Canopy</span>
-                <span>Dense Park</span>
-              </div>
-            </div>
-          )}
-
-          {/* Buildings & Roads Legend */}
-          {activeLayers['land_use'] && (
-            <div className={`space-y-1 ${(activeLayers['lst'] || activeLayers['ndvi']) ? 'border-t border-gray-200 dark:border-gray-700/60 pt-1.5' : ''}`}>
-              <div className="flex justify-between items-center text-[10px] font-semibold text-gray-600 dark:text-gray-300">
-                <span className="flex items-center gap-1.5">
-                  <Building className="w-3 h-3 text-indigo-400" />
-                  <span>Built Mass Density</span>
-                </span>
-                <span className="text-indigo-400 font-mono text-[10px]">8% to 92%</span>
-              </div>
-              <div className="w-full h-2 rounded-full bg-gradient-to-r from-slate-400 via-indigo-400 to-indigo-700 shadow-inner" />
-              <div className="flex justify-between text-[8px] text-gray-500 dark:text-gray-400 font-medium">
-                <span>Low Built</span>
-                <span>Medium</span>
-                <span>High Impervious</span>
-              </div>
-            </div>
-          )}
-
-          {/* Heat Risk Areas Legend */}
-          {activeLayers['heat_risk'] && (
-            <div className={`space-y-1 ${(activeLayers['lst'] || activeLayers['ndvi'] || activeLayers['land_use']) ? 'border-t border-gray-200 dark:border-gray-700/60 pt-1.5' : ''}`}>
-              <div className="flex justify-between items-center text-[10px] font-semibold text-gray-600 dark:text-gray-300">
-                <span className="flex items-center gap-1.5">
-                  <AlertTriangle className="w-3 h-3 text-amber-400" />
-                  <span>Risk Priority Zones</span>
-                </span>
-              </div>
-              <div className="grid grid-cols-4 gap-1 text-center text-[8px] font-bold">
-                <span className="py-0.5 rounded bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">Low</span>
-                <span className="py-0.5 rounded bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30">Mod</span>
-                <span className="py-0.5 rounded bg-orange-500/20 text-orange-700 dark:text-orange-300 border border-orange-500/30">High</span>
-                <span className="py-0.5 rounded bg-red-500/20 text-red-700 dark:text-red-300 border border-red-500/30">Crit</span>
-              </div>
-            </div>
-          )}
-
-          {/* Fallback if all layers are toggled off */}
-          {!activeLayers['lst'] && !activeLayers['ndvi'] && !activeLayers['land_use'] && !activeLayers['heat_risk'] && (
-            <div className="text-[10px] text-gray-400 italic py-1 text-center">
-              All map overlays hidden. Toggle any layer in the left sidebar.
-            </div>
-          )}
-
-          <div className="border-t border-gray-200 dark:border-gray-700/80 pt-1 mt-0.5">
-            <span className="text-[9px] text-gray-500 dark:text-gray-400 font-mono block">25 spatial model sectors</span>
-            <span className="text-[8px] text-gray-400 leading-tight block">
-              Click any sector to inspect microclimate variables and send alert broadcasts.
-            </span>
-          </div>
-        </div>
-      ) : (
-        <button
-          onClick={() => setIsLegendCollapsed(false)}
-          className="absolute bottom-6 right-6 z-20 pointer-events-auto bg-white/92 dark:bg-slate-900/90 backdrop-blur-xl border border-gray-200/80 dark:border-gray-700/80 rounded-xl px-3 py-1.5 shadow-2xl text-gray-700 dark:text-gray-200 flex items-center gap-2 text-xs font-semibold cursor-pointer hover:bg-gray-100 dark:hover:bg-slate-800 transition-all"
-          title="Expand map scale"
-          aria-label="Expand map scale"
-        >
-          <Layers className="w-3.5 h-3.5 text-primary" />
-          <span>Map Scale</span>
-          <ChevronUp className="w-3.5 h-3.5 text-gray-400 dark:text-gray-400" />
-        </button>
-      )}
-
-      {/* Quick toggle button to open Yearly Trends from map viewport if closed */}
-      {!isTimeSliderActive && onToggleTimeSlider && (
-        <button
-          onClick={onToggleTimeSlider}
-          className="absolute bottom-6 left-6 z-20 pointer-events-auto bg-white/92 dark:bg-slate-900/90 backdrop-blur-xl border border-gray-200/80 dark:border-gray-700/80 rounded-xl px-3 py-1.5 shadow-2xl text-gray-700 dark:text-gray-200 flex items-center gap-2 text-xs font-semibold cursor-pointer hover:bg-gray-100 dark:hover:bg-slate-800 hover:text-gray-900 dark:hover:text-white transition-all select-none"
-          title="Open Yearly Trends (2018–2026)"
-        >
-          <Clock className="w-3.5 h-3.5 text-primary" />
-          <span>Yearly Trends</span>
-          <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-primary/20 text-primary font-bold">
-            {selectedYear}
-          </span>
-        </button>
-      )}
-
-      {/* Selected Sector Telemetry Modal Popup */}
-      <AnimatePresence>
-        {activeSector && (
-          <motion.div
-            initial={{ opacity: 0, y: 15, scale: 0.95 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 15, scale: 0.95 }}
-            className="
-              absolute left-6 bottom-20 z-30 pointer-events-auto
-              w-80 rounded-2xl bg-white/95 dark:bg-gray-800/95 backdrop-blur-2xl
-              border border-gray-200 dark:border-gray-700 p-4 shadow-2xl
-            "
-          >
-            <div className="flex items-start justify-between pb-2 border-b border-gray-200 dark:border-gray-700 mb-3">
-              <div>
-                <span className="text-[10px] font-medium text-gray-400 uppercase tracking-wider block">
-                  Neighborhood Details
-                </span>
-                <h4 className="text-sm font-bold text-gray-900 dark:text-gray-100">{activeSector.name}</h4>
-              </div>
-              <button
-                onClick={() => setActiveSector(null)}
-                className="text-gray-400 hover:text-gray-700 dark:hover:text-white p-1 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors cursor-pointer"
-                aria-label="Close inspector"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2 mb-3">
-              <div className="p-2.5 rounded-xl bg-gray-50 dark:bg-gray-750 border border-gray-200 dark:border-gray-700">
-                <span className="text-[10px] text-gray-500 dark:text-gray-400 block font-medium">Ground Heat</span>
-                <span className="text-lg font-bold text-gray-900 dark:text-gray-100 font-mono">{activeSector.lst}°C</span>
-              </div>
-              <div className="p-2.5 rounded-xl bg-gray-50 dark:bg-gray-750 border border-gray-200 dark:border-gray-700">
-                <span className="text-[10px] text-gray-500 dark:text-gray-400 block font-medium">Greenery Index</span>
-                <span className="text-lg font-bold text-primary font-mono">{activeSector.ndvi}</span>
-              </div>
-            </div>
-
-            <div className="space-y-1.5 text-xs">
-              <div className="flex justify-between py-1 border-b border-gray-100 dark:border-gray-700/80">
-                <span className="text-gray-500 dark:text-gray-400">{selectedYear < 2026 ? 'Modeled Risk:' : 'Heat Risk Level:'}</span>
-                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${RISK_THEME[activeSector.heat_risk].badge}`}>
-                  {activeSector.heat_risk}
-                </span>
-              </div>
-              <div className="flex justify-between py-1 border-b border-gray-100 dark:border-gray-700/80">
-                <span className="text-gray-500 dark:text-gray-400">Heat Intensity:</span>
-                <span className="text-primary font-mono font-bold">{Math.round((activeSector.heat_hazard_index ?? 0.65) * 100)}%</span>
-              </div>
-              <div className="flex justify-between py-1 border-b border-gray-100 dark:border-gray-700/80">
-                <span className="text-gray-500 dark:text-gray-400" title="Estimated from built-form morphology; not direct census data.">Estimated Population Exposure Proxy:</span>
-                <span className="text-primary font-mono font-bold">{Math.round((activeSector.vulnerability_index ?? 0.55) * 100)}%</span>
-              </div>
-              <div className="flex justify-between py-1 border-b border-gray-100 dark:border-gray-700/80">
-                <span className="text-gray-500 dark:text-gray-400">Building Coverage:</span>
-                <span className="text-gray-900 dark:text-gray-200 font-mono font-medium">{Math.round(activeSector.building_density * 100)}%</span>
-              </div>
-              <div className="flex justify-between py-1 border-b border-gray-100 dark:border-gray-700/80">
-                <span className="text-gray-500 dark:text-gray-400">Data Reliability:</span>
-                <span className="text-primary font-mono font-bold">{activeSector.data_quality_score ?? 85}%</span>
-              </div>
-            </div>
-
-            <div className="mt-2.5 pt-2 border-t border-gray-200 dark:border-gray-700">
-              <div className="flex items-center justify-between mb-1">
-                <span className="text-[10px] uppercase font-bold text-gray-500 dark:text-gray-400 block">Main Factors Driving Heat</span>
-                <span className="text-[9px] text-gray-400 dark:text-gray-500">Spatial Proxy Analysis</span>
-              </div>
-              <ul className="space-y-1 text-[11px] text-gray-700 dark:text-gray-300">
-                {activeSector.primary_factors.map((factor, i) => (
-                  <li key={i} className="flex items-center gap-1.5">
-                    <span className="w-1.5 h-1.5 rounded-full bg-primary flex-shrink-0" />
-                    <span>{factor}</span>
-                  </li>
+            ))}
+          </dl>
+          {activeSector.primary_factors.length > 0 && (
+            <>
+              <h3 className="mt-4 border-t border-border pt-3 text-[13px]">Why it is hot</h3>
+              <ul className="mt-1.5 list-disc space-y-1 pl-4 text-xs text-gray-700 dark:text-gray-200">
+                {activeSector.primary_factors.map((factor) => (
+                  <li key={factor}>{factor}</li>
                 ))}
               </ul>
-            </div>
+            </>
+          )}
+          <button onClick={() => setIsAlertModalOpen(true)} className="btn btn-primary mt-4 w-full">
+            <MessageSquare className="h-4 w-4" />
+            Draft alert for this sector
+          </button>
+        </section>
+      )}
 
-            {/* Broadcast to this specific neighborhood */}
-            <div className="mt-3 pt-2.5 border-t border-gray-200 dark:border-gray-700">
-              <button
-                onClick={() => setIsAlertModalOpen(true)}
-                className="w-full py-2 px-3 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-semibold text-xs flex items-center justify-center gap-1.5 shadow-sm transition-all cursor-pointer hover:scale-[1.01]"
-              >
-                <MessageCircle className="w-3.5 h-3.5" />
-                <span>Send WhatsApp & SMS to {activeSector.name}</span>
-              </button>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* NO₂ Air Quality Mapbox Layer (ENR-01) */}
       <AirQualityLayer
         map={mapRef.current}
         isMapLoaded={isMapLoaded}
@@ -1513,13 +1038,12 @@ export default function InteractiveMapViewer({
         isLoading={isAQLoading}
       />
 
-      {/* Emergency WhatsApp & SMS Heat Broadcast Modal */}
       <HeatAlertBroadcastModal
         isOpen={isAlertModalOpen}
         onClose={() => setIsAlertModalOpen(false)}
         city={city}
         sectorName={activeSector?.name}
-        currentTemp={activeSector?.lst ?? (36.5 + yearDelta)}
+        currentTemp={activeSector?.lst ?? liveMetadata?.skin_temp ?? maxTemp}
         heatRisk={activeSector?.heat_risk ?? 'High'}
       />
     </div>
