@@ -41,6 +41,10 @@ def get_mapbox_token() -> str:
 def get_openweather_key() -> str:
     return os.getenv("OPENWEATHER_API_KEY") or ""
 
+def _norm_place(s: str) -> str:
+    return "".join(ch for ch in str(s).lower() if ch.isalnum())
+
+
 def geocode_location(query: str) -> Optional[Tuple[float, float, str]]:
     """
     Resolves any place name worldwide to (lat, lon, display_name) using Mapbox Geocoding API.
@@ -61,9 +65,19 @@ def geocode_location(query: str) -> Optional[Tuple[float, float, str]]:
                 data = json.loads(resp.read().decode("utf-8"))
                 features = data.get("features", [])
                 if features:
-                    lon, lat = features[0]["center"]
-                    place_name = features[0].get("text", query)
-                    res = (lat, lon, place_name)
+                    feat = features[0]
+                    relevance = float(feat.get("relevance", 0) or 0)
+                    text = str(feat.get("text", "")).strip()
+                    # Main query name (text before first comma) must equal the matched place or one of its parts.
+                    q_norm = _norm_place(str(query).split(",")[0])
+                    parts = [_norm_place(p) for p in str(feat.get("place_name", text)).split(",")]
+                    related = bool(q_norm) and (q_norm == _norm_place(text) or q_norm in parts)
+                    # Reject fuzzy matches: low relevance or name unrelated to the query.
+                    if relevance < 0.9 or not related:
+                        print(f"[UrbanChill Geocode] rejected '{query}' -> '{text}' (relevance={relevance})")
+                        return None
+                    lon, lat = feat["center"]
+                    res = (lat, lon, text or query)
                     _set_cache(cache_key, res)
                     return res
     except Exception as e:
