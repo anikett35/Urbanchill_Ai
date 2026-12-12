@@ -84,7 +84,7 @@ export default function AnalyticsView({ cityName, data, isLoading, onOpenSimulat
           {data.roadDensity !== undefined && <Figure label="Road density" value={data.roadDensity.toFixed(1)} note="km per km²" />}
           <Figure label="Humidity" value={`${data.humidity}%`} />
           <Figure label="UV index" value={data.uvIndex} />
-          <Figure label="Air quality index" value={data.airQualityIndex} />
+          <Figure label="Air quality" value={data.airQualityLabel ?? "n/a"} note="OpenWeather category" />
           {data.pm2_5 !== undefined && <Figure label="PM2.5" value={data.pm2_5.toFixed(0)} note="µg/m³" />}
         </dl>
       </Panel>

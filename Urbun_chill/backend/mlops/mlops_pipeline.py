@@ -63,6 +63,11 @@ def log_inference(inputs: Dict[str, float], prediction: Dict[str, Any]):
     with open(INFERENCE_LOG_PATH, "w") as f:
         json.dump(logs, f, indent=2)
 
+# Features derived from proxies (Mapbox tile counts, Open-Meteo / OpenWeather proxies), not measured
+# satellite NDVI. Their scale differs from the synthetic training baseline, so shifts are not drift.
+PROXY_FEATURES = {"ndvi", "building_density", "green_cover", "population_density", "road_density"}
+
+
 def calculate_feature_drift(recent_samples: List[Dict[str, float]]) -> Dict[str, Any]:
     """
     Evaluates incoming observations against the baseline training distributions
@@ -98,7 +103,12 @@ def calculate_feature_drift(recent_samples: List[Dict[str, float]]) -> Dict[str,
         psi_feat = round(min(1.0, 0.1 * (z_shift ** 2)), 3)
         psi_scores.append(psi_feat)
         
-        if z_shift >= 2.5 or psi_feat >= 0.35:
+        if feat in PROXY_FEATURES:
+            # Live value is a proxy on a different scale than the synthetic training data.
+            # Shift is reported with its numbers but not counted as model drift.
+            status = "PROXY_SCALE"
+            psi_scores.pop()
+        elif z_shift >= 2.5 or psi_feat >= 0.35:
             status = "DRIFT_ALERT"
             any_drift = True
         elif z_shift >= 1.5 or psi_feat >= 0.15:

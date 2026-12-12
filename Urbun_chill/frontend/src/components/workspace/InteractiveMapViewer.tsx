@@ -92,7 +92,7 @@ export default function InteractiveMapViewer({
   const [pitch3D, setPitch3D] = useState(50);
   const [rawLiveGeoJSON, setRawLiveGeoJSON] = useState<GeoJSON.FeatureCollection<GeoJSON.Polygon, SectorProperties> | null>(null);
   const [isAlertModalOpen, setIsAlertModalOpen] = useState(false);
-  const [isLegendCollapsed, setIsLegendCollapsed] = useState(false);
+  const [isLegendCollapsed, setIsLegendCollapsed] = useState(() => typeof window !== 'undefined' && window.innerWidth < 640);
   const [vizPreset, setVizPreset] = useState<VizPreset>('canopy');
   const [isLiveRefreshing, setIsLiveRefreshing] = useState(false);
   const [liveMetadata, setLiveMetadata] = useState<{
@@ -944,7 +944,7 @@ export default function InteractiveMapViewer({
       </div>
 
       {!isTimeSliderActive && (
-        <div className={`${floating} absolute bottom-8 right-3 z-20 w-60 max-w-[70vw] p-3`}>
+        <div className={`${floating} absolute bottom-8 right-3 z-20 w-44 max-w-[45vw] p-3 sm:w-60 sm:max-w-[70vw]`}>
           <button onClick={() => setIsLegendCollapsed((v) => !v)} aria-expanded={!isLegendCollapsed} className="flex w-full items-center justify-between text-[13px] font-semibold text-gray-900 dark:text-white">
             Legend
             {isLegendCollapsed ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}

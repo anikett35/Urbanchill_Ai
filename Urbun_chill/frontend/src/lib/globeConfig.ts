@@ -64,6 +64,7 @@ export type AnalyzeResult = {
   uvIndex: number;
   humidity: number;    // %
   airQualityIndex: number;
+  airQualityLabel?: string | null;
   pm2_5?: number;
   buildingDensity?: number;
   roadDensity?: number;

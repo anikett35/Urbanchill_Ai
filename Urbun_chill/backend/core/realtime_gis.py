@@ -21,19 +21,45 @@ from typing import Dict, Any, List, Optional, Tuple
 from ml.predict import predict_heat_risk
 from core.data_quality import evaluate_data_quality
 
-# Cache to avoid duplicate API requests within a 5-minute window
-_CACHE: Dict[str, Tuple[float, Any]] = {}
-CACHE_TTL = 300  # 5 minutes
+# Cache to avoid duplicate API requests. Each entry carries its own TTL.
+_CACHE: Dict[str, Tuple[float, float, Any]] = {}
+CACHE_TTL = 300        # 5 minutes for normal results
+DEGRADED_TTL = 30      # short TTL so a failed upstream call is retried quickly
 
 def _get_from_cache(key: str) -> Optional[Any]:
     if key in _CACHE:
-        ts, data = _CACHE[key]
-        if time.time() - ts < CACHE_TTL:
+        ts, ttl, data = _CACHE[key]
+        if time.time() - ts < ttl:
             return data
     return None
 
-def _set_cache(key: str, data: Any):
-    _CACHE[key] = (time.time(), data)
+def _set_cache(key: str, data: Any, ttl: float = CACHE_TTL):
+    _CACHE[key] = (time.time(), ttl, data)
+
+def _http_get_json(url: str, timeout: float = 5, retries: int = 2) -> Any:
+    """GET JSON with backoff on HTTP 429 / 5xx. Raises after the last attempt."""
+    last_err: Optional[Exception] = None
+    for attempt in range(retries + 1):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "UrbanChill-AI/1.0"})
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            last_err = e
+            if e.code not in (429, 500, 502, 503, 504):
+                raise
+            retry_after = e.headers.get("Retry-After") if e.headers else None
+            try:
+                wait = min(float(retry_after), 3.0) if retry_after else 0.8 * (2 ** attempt)
+            except ValueError:
+                wait = 0.8 * (2 ** attempt)
+            if attempt < retries:
+                time.sleep(wait)
+        except Exception as e:
+            last_err = e
+            if attempt < retries:
+                time.sleep(0.5 * (2 ** attempt))
+    raise last_err if last_err else RuntimeError("request failed")
 
 def get_mapbox_token() -> str:
     return os.getenv("MAPBOX_ACCESS_TOKEN") or os.getenv("MAPBOX_TOKEN") or os.getenv("NEXT_PUBLIC_MAPBOX_TOKEN") or ""
@@ -121,45 +147,45 @@ def fetch_live_climate(lat: float, lon: float) -> Dict[str, Any]:
     }
     
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": "UrbanChill-AI/1.0"})
-        with urllib.request.urlopen(req, timeout=5) as resp:
-            if resp.status == 200:
-                data = json.loads(resp.read().decode("utf-8"))
-                curr = data.get("current", {})
-                climate["ambient_temp"] = float(curr.get("temperature_2m", 30.0))
-                climate["apparent_temp"] = float(curr.get("apparent_temperature", climate["ambient_temp"]))
-                climate["humidity"] = int(curr.get("relative_humidity_2m", 50))
-                climate["wind_speed"] = float(curr.get("wind_speed_10m", 10.0))
-                climate["surface_pressure"] = float(curr.get("surface_pressure", 1010.0))
-                climate["direct_radiation"] = float(curr.get("direct_radiation", 350.0))
-                climate["is_day"] = int(curr.get("is_day", 1))
-                
-                # Extract current hour skin / surface temperature
-                hourly = data.get("hourly", {})
-                soil_temps = hourly.get("soil_temperature_0cm", [])
-                curr_hour_str = curr.get("time", "")
-                hour_idx = 12
-                if "T" in curr_hour_str:
-                    try:
-                        h = int(curr_hour_str.split("T")[1].split(":")[0])
-                        hour_idx = min(len(soil_temps) - 1, max(0, h))
-                    except Exception:
-                        pass
-                if soil_temps and hour_idx < len(soil_temps):
-                    climate["skin_temp"] = float(soil_temps[hour_idx])
-                else:
-                    climate["skin_temp"] = climate["ambient_temp"] + (3.5 if climate["is_day"] else -1.5)
-                    
-                # Extract daily forecast
-                daily = data.get("daily", {})
-                climate["daily_max"] = daily.get("temperature_2m_max", [])
-                climate["daily_min"] = daily.get("temperature_2m_min", [])
-                climate["daily_uv"] = daily.get("uv_index_max", [])
-                climate["daily_dates"] = daily.get("time", [])
-                if climate["daily_uv"]:
-                    climate["uv_index"] = round(float(climate["daily_uv"][0]))
+        data = _http_get_json(url, timeout=5)
+        curr = data.get("current", {})
+        climate["ambient_temp"] = float(curr.get("temperature_2m", 30.0))
+        climate["apparent_temp"] = float(curr.get("apparent_temperature", climate["ambient_temp"]))
+        climate["humidity"] = int(curr.get("relative_humidity_2m", 50))
+        climate["wind_speed"] = float(curr.get("wind_speed_10m", 10.0))
+        climate["surface_pressure"] = float(curr.get("surface_pressure", 1010.0))
+        climate["direct_radiation"] = float(curr.get("direct_radiation", 350.0))
+        climate["is_day"] = int(curr.get("is_day", 1))
+        
+        # Extract current hour skin / surface temperature
+        hourly = data.get("hourly", {})
+        soil_temps = hourly.get("soil_temperature_0cm", [])
+        curr_hour_str = curr.get("time", "")
+        hour_idx = 12
+        if "T" in curr_hour_str:
+            try:
+                h = int(curr_hour_str.split("T")[1].split(":")[0])
+                hour_idx = min(len(soil_temps) - 1, max(0, h))
+            except Exception:
+                pass
+        if soil_temps and hour_idx < len(soil_temps):
+            climate["skin_temp"] = float(soil_temps[hour_idx])
+        else:
+            climate["skin_temp"] = climate["ambient_temp"] + (3.5 if climate["is_day"] else -1.5)
+            
+        # Extract daily forecast
+        daily = data.get("daily", {})
+        climate["daily_max"] = daily.get("temperature_2m_max", [])
+        climate["daily_min"] = daily.get("temperature_2m_min", [])
+        climate["daily_uv"] = daily.get("uv_index_max", [])
+        climate["daily_dates"] = daily.get("time", [])
+        if climate["daily_uv"]:
+            climate["uv_index"] = round(float(climate["daily_uv"][0]))
     except Exception as e:
         print(f"[UrbanChill Climate Warning] Open-Meteo request failed: {e}")
+        climate["degraded"] = True  # defaults used, not live values
+        _set_cache(cache_key, climate, ttl=DEGRADED_TTL)
+        return climate
 
     _set_cache(cache_key, climate)
     return climate
@@ -205,6 +231,9 @@ def fetch_live_weather_and_aqi(lat: float, lon: float) -> Dict[str, Any]:
                     aqi_level = p_list[0].get("main", {}).get("aqi", 2)
                     aqi_map = {1: 32, 2: 68, 3: 115, 4: 168, 5: 235}
                     result["air_quality_index"] = aqi_map.get(aqi_level, 75)
+                    # OpenWeather's own 1-5 category, reported as text so it matches the PM2.5 reading.
+                    label_map = {1: "Good", 2: "Fair", 3: "Moderate", 4: "Poor", 5: "Very poor"}
+                    result["air_quality_label"] = label_map.get(aqi_level)
                     comps = p_list[0].get("components", {})
                     result["pm2_5"] = float(comps.get("pm2_5", 22.0))
     except Exception as e:
@@ -476,6 +505,7 @@ def compute_realtime_metrics(lat: float, lon: float, city_name: str) -> Dict[str
         "uvIndex": climate["uv_index"],
         "humidity": climate["humidity"],
         "airQualityIndex": weather_aqi["air_quality_index"],
+        "airQualityLabel": weather_aqi.get("air_quality_label"),
         "pm2_5": weather_aqi["pm2_5"],
         "buildingDensity": b_dens,
         "roadDensity": morph["road_density"],

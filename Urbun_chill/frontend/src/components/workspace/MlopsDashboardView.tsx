@@ -19,6 +19,7 @@ const DRIFT: Record<string, { label: string; color: string }> = {
   STABLE: { label: 'Stable', color: RISK_COLOR.Good },
   MODERATE_WARNING: { label: 'Shifting', color: RISK_COLOR.Moderate },
   DRIFT_ALERT: { label: 'Drifted', color: RISK_COLOR.Critical },
+  PROXY_SCALE: { label: 'Proxy scale', color: '#566d74' },
 };
 
 function DriftTag({ status }: { status: string }) {

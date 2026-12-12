@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useCallback } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import type { ThreeEvent } from '@react-three/fiber';
-import { OrbitControls, Stars } from '@react-three/drei';
+import { OrbitControls } from '@react-three/drei';
 import ThreeGlobe from 'three-globe';
 import * as THREE from 'three';
 
@@ -81,8 +81,8 @@ function GlobeScene({
     if (mat) {
       mat.color.set('#ffffff');
       mat.shininess = 25;
-      mat.emissive = new THREE.Color('#1e293b');
-      mat.emissiveIntensity = 0.35;
+      mat.emissive = new THREE.Color('#ffffff');
+      mat.emissiveIntensity = 0.12;
     }
 
     return g;
@@ -187,17 +187,6 @@ function GlobeScene({
 
   return (
     <>
-      {/* ── Space background ── */}
-      <Stars
-        radius={600}
-        depth={60}
-        count={6500}
-        factor={5}
-        saturation={0}
-        fade
-        speed={0.05}
-      />
-
       {/* ── Rich Multi-angle Lighting ── */}
       <ambientLight intensity={1.5} color="#ffffff" />
       {/* Primary Key Light */}
@@ -295,7 +284,7 @@ export default function GlobeCanvas({
     <div
       className="fixed inset-0 z-0"
       aria-hidden="true"
-      style={{ background: '#071318' }}
+      style={{ background: '#eef4f5' }}
     >
       <Canvas
         camera={{ position: initialCameraPos, fov: 45, near: 0.1, far: 5000 }}

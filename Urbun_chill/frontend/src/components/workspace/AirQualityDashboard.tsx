@@ -76,7 +76,7 @@ export default function AirQualityDashboard({ cityName, lat, lon }: AirQualityDa
         !error && <Loading label={`Reading air quality for ${cityName}`} />
       ) : (
         <>
-          <Panel title={`Readings for ${aqData.date}`} note={aqData.data_source} aside={<RiskTag level={aqData.city_risk_level} suffix="" />}>
+          <Panel title={`Readings for ${aqData.date}`} note={aqData.data_source} aside={<RiskTag level={aqData.city_risk_level} suffix=" (NO₂)" />}>
             <dl className="grid grid-cols-2 gap-5 sm:grid-cols-3">
               <Figure label="City average NO₂" value={aqData.avg_no2.toFixed(1)} note="µg/m³" />
               <Figure label="Cells above 40 µg/m³" value={hotspots ? hotspots.hotspot_count : 'n/a'} note={hotspots ? `of ${hotspots.total_cells_analyzed} cells` : undefined} />

@@ -146,6 +146,12 @@ export default function CitySearchBar({
         </button>
       )}
 
+      {query.trim().length >= 2 && debouncedQuery === query && !isLoading && results.length === 0 && (
+        <p role="status" className="mt-1.5 px-1 text-xs text-error">
+          No place found for &quot;{query.trim()}&quot;. Try a city, taluka or neighbourhood name.
+        </p>
+      )}
+
       {isOpen && results.length > 0 && (
         <ul
           ref={listRef}

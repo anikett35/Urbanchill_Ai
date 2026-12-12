@@ -74,7 +74,7 @@ export default function GlobeLandingPage() {
   return (
     <div
       className="fixed inset-0 overflow-hidden"
-      style={{ background: '#071318' }}
+      style={{ background: '#eef4f5' }}
     >
       {error && (
         <div className="fixed inset-x-3 top-3 z-50 mx-auto max-w-xl rounded-2xl bg-card shadow-2xl">
